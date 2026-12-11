@@ -1,0 +1,123 @@
+name: Build & Release GearCAD Studio APK (OTA Enabled)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Build Signed / Release Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: package.json
+
+      - name: Setup Java JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Capacitor & Asset Dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Add Android Platform & Generate Custom GearCAD Icons
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          if [ -d "resources" ]; then
+            npx capacitor-assets generate --android || true
+          fi
+          npx cap sync android
+
+      - name: Configure Monotonic VersionCode & VersionName
+        id: meta
+        run: |
+          BASE_VER=$(node -p "require('./version.json').version")
+          BUILD_NUM=$((100 + ${{ github.run_number }}))
+          TAG_VER="${{ github.ref_name }}"
+          if [[ "$TAG_VER" == v* ]]; then
+            APP_VER="${TAG_VER#v}"
+          else
+            APP_VER="${BASE_VER}"
+          fi
+          echo "app_ver=${APP_VER}" >> $GITHUB_OUTPUT
+          echo "build_num=${BUILD_NUM}" >> $GITHUB_OUTPUT
+
+          GRADLE_FILE="android/app/build.gradle"
+          if [ -f "$GRADLE_FILE" ]; then
+            sed -i "s/versionCode [0-9]*/versionCode ${BUILD_NUM}/g" "$GRADLE_FILE"
+            sed -i "s/versionName \"[^\"]*\"/versionName \"${APP_VER}\"/g" "$GRADLE_FILE"
+          fi
+
+      - name: Build Android APK (Signed if Keystore Secrets Exist, Else Debug APK)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          mkdir -p ../release-out
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            cp app/build/outputs/apk/release/app-release.apk "../release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk"
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "../release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk"
+          fi
+
+      - name: Generate OTA version.json Manifest
+        run: |
+          REPO="${{ github.repository }}"
+          APP_VER="${{ steps.meta.outputs.app_ver }}"
+          BUILD_NUM="${{ steps.meta.outputs.build_num }}"
+          cat <<EOF > release-out/version.json
+          {
+            "appName": "GearCAD Studio",
+            "packageId": "com.pawan.gearcadstudio",
+            "version": "${APP_VER}",
+            "versionCode": ${BUILD_NUM},
+            "releaseDate": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "apkUrl": "https://github.com/${REPO}/releases/latest/download/GearCAD-Studio-v${APP_VER}.apk",
+            "releaseNotes": "Automated CI/CD build #${BUILD_NUM} with custom 15-tooth spur gear icon, 3-View & Video Orbit Scan-to-CAD, and OTA auto-update support."
+          }
+          EOF
+
+      - name: Upload APK Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GearCAD-Studio-APK-v${{ steps.meta.outputs.app_ver }}
+          path: release-out/*
+
+      - name: Publish GitHub Release for In-App OTA Updater
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ steps.meta.outputs.app_ver }}-b${{ steps.meta.outputs.build_num }}
+          name: GearCAD Studio v${{ steps.meta.outputs.app_ver }} (Build ${{ steps.meta.outputs.build_num }})
+          generate_release_notes: true
+          files: |
+            release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk
+            release-out/version.json
