@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0A1628" />
+  <title>GearCAD Studio v1.2.3 — 3rd-Angle Scan-to-CAD &amp; OTA</title>
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-512.png" />
+  <link rel="manifest" href="./manifest.json" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    body {
+      background: #0A1628;
+      color: #F8FAFC;
+      font-family: system-ui, -apple-system, sans-serif;
+      padding-bottom: var(--safe-bottom);
+    }
+    .app-header {
+      padding-top: calc(var(--safe-top) + 12px);
+      padding-bottom: 12px;
+      padding-left: 16px;
+      padding-right: 16px;
+    }
+    .bp-grid {
+      background-color: #0A1628;
+      background-image: linear-gradient(to right, #142947 1px, transparent 1px),
+                        linear-gradient(to bottom, #142947 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+    .cad-paper { background: #FFFFFF; box-shadow: 0 20px 50px rgba(0,0,0,0.65); }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bp-grid">
+  <!-- Header with Safe-Area Padding -->
+  <header class="app-header border-b border-sky-900/70 bg-[#0A1628]/95 backdrop-blur flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30">
+    <div class="flex items-center gap-3">
+      <img src="./icon-192.png" alt="GearCAD Studio Icon" class="w-11 h-11 rounded-xl border border-sky-400/50 shadow-lg shrink-0" />
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="font-bold text-lg tracking-tight text-white">GearCAD <span class="text-sky-400">Studio</span></h1>
+          <span class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/40">3RD-ANGLE PRO</span>
+        </div>
+        <p class="text-xs text-slate-400">AI Scan-to-CAD • Left/Right/Top &amp; Video Orbit • OTA Updatable</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 flex-wrap">
+      <button onclick="openModal('otaModal')" id="otaBadge" class="px-3 py-1.5 rounded-lg text-xs font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/25 transition flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span>v1.2.3 • OTA Ready</span>
+      </button>
+      <button onclick="openModal('keyModal')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 transition">
+        API Key &amp; Title Block
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <!-- Left Column: Scan & Upload -->
+    <section class="lg:col-span-5 space-y-4">
+      <div class="bg-[#0F213C]/90 border border-sky-800/60 rounded-2xl p-4 shadow-xl">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-sky-300">1. Multi-View / Video Scan &amp; Upload</h2>
+          <span id="viewCounter" class="text-xs font-mono text-amber-300">0 / 3 Views</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 mb-2">
+          <button onclick="startCamera('3view')" class="py-2.5 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs transition shadow">
+            📷 Scan Left • Right • Top
+          </button>
+          <button onclick="startCamera('video')" class="py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition shadow">
+            🎥 8s Video Orbit Scan
+          </button>
+        </div>
+
+        <!-- Direct Native Camera Fallback Inputs (Always work on Android even if WebView blocks getUserMedia) -->
+        <input type="file" id="nativePhotoInput" accept="image/*" capture="environment" class="hidden" onchange="handleNativePhoto(this.files)" />
+        <input type="file" id="nativeVideoInput" accept="video/*" capture="environment" class="hidden" onchange="handleFiles(this.files)" />
+
+        <div id="camStatusBanner" class="hidden mb-2 p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/50 text-xs text-amber-200 flex items-center justify-between gap-2">
+          <span id="camStatusText">Using native camera capture...</span>
+          <button onclick="triggerNativeCamera()" class="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold text-[11px] shrink-0">Open Phone Camera</button>
+        </div>
+
+        <label class="block border-2 border-dashed border-sky-700/80 hover:border-sky-400 rounded-xl p-4 text-center cursor-pointer transition bg-slate-950/40">
+          <input type="file" id="fileInput" accept="image/*,video/*" multiple class="hidden" onchange="handleFiles(this.files)" />
+          <div class="text-xs font-semibold text-sky-300">Drop or Upload Sketch / Part Photos / Video</div>
+          <div class="text-[11px] text-slate-400 mt-1">Auto-analyzes dimensions &amp; drafts 3rd-Angle CAD immediately</div>
+        </label>
+
+        <!-- Live Camera Viewfinder -->
+        <div id="cameraBox" class="hidden mt-3 relative rounded-xl overflow-hidden border border-sky-400 bg-black">
+          <video id="camVideo" autoplay playsinline muted class="w-full h-60 object-cover"></video>
+          <div class="absolute inset-0 pointer-events-none border-2 border-sky-400/50 m-4 flex items-center justify-center">
+            <span id="camGuideLabel" class="bg-slate-950/80 text-amber-300 text-xs font-mono px-2.5 py-1 rounded border border-amber-400/50">ALIGN LEFT VIEW</span>
+          </div>
+          <div class="p-2 bg-slate-950 flex items-center justify-between gap-2">
+            <button id="captureBtn" onclick="captureFrame()" class="flex-1 py-2 rounded-lg bg-sky-500 text-slate-950 font-bold text-xs">Capture View</button>
+            <button onclick="switchCamera()" class="px-3 py-2 rounded-lg bg-slate-800 text-sky-300 text-xs">Flip</button>
+            <button onclick="stopCamera()" class="px-3 py-2 rounded-lg bg-slate-800 text-slate-300 text-xs">Close</button>
+          </div>
+        </div>
+
+        <!-- Captured Thumbnails -->
+        <div id="thumbStrip" class="grid grid-cols-3 gap-2 mt-3"></div>
+
+        <div class="flex gap-2 mt-3">
+          <button onclick="runSelfAnalysisAndDraft()" id="analyzeBtn" class="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition">
+            ⚡ Self-Analyze &amp; Generate 3rd-Angle Drawing
+          </button>
+          <button onclick="clearViews()" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs border border-slate-700">
+            Clear
+          </button>
+        </div>
+      </div>
+
+      <!-- AI Engineering Audit Report -->
+      <div class="bg-[#0F213C]/90 border border-sky-800/60 rounded-2xl p-4 shadow-xl">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-sky-300">2. AI Dimension &amp; Math Self-Audit</h2>
+          <span id="auditBadge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">READY</span>
+        </div>
+        <pre id="auditOutput" class="text-xs font-mono text-slate-200 whitespace-pre-wrap bg-slate-950/70 p-3 rounded-xl border border-slate-800 max-h-60 overflow-y-auto">Upload or scan any mechanical part or hand sketch. GearCAD AI automatically reconciles lengths, gear module/PCD, and keyway depths before drafting.</pre>
+      </div>
+    </section>
+
+    <!-- Right Column: 3rd-Angle CAD Sheet Viewport -->
+    <section class="lg:col-span-7 flex flex-col bg-[#0F213C]/90 border border-sky-800/60 rounded-2xl p-4 shadow-xl">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-sky-300">3. Third-Angle Orthographic CAD Sheet</h2>
+          <p id="statusLine" class="text-xs text-slate-400">ISO/ASME 3rd-Angle Projection • Scale 1:1 • All Dimensions in mm</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="downloadDrawing()" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs">Download PNG</button>
+          <button onclick="downloadSvg()" id="dlSvgBtn" class="hidden px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-xs">Download SVG</button>
+          <button onclick="window.print()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs border border-slate-600">Print Sheet</button>
+        </div>
+      </div>
+
+      <div class="flex-1 bg-slate-950/80 rounded-xl border border-slate-800 p-3 flex items-center justify-center overflow-auto min-h-[380px]">
+        <img id="cadImage" alt="3rd-Angle Orthographic CAD Drawing" class="cad-paper max-w-full max-h-[540px] rounded hidden" />
+        <div id="cadPlaceholder" class="text-center max-w-md p-6">
+          <img src="./icon-192.png" alt="GearCAD" class="w-16 h-16 mx-auto mb-3 rounded-2xl border border-sky-400/40" />
+          <h3 class="text-sm font-bold text-white">Ready for Autonomous 3rd-Angle Drafting</h3>
+          <p class="text-xs text-slate-400 mt-1">Set your Gemini API key in <span class="text-sky-300 font-semibold">API Key &amp; Title Block</span>, then scan or upload any object.</p>
+        </div>
+      </div>
+
+      <!-- Recheck & Correct Bar -->
+      <div class="mt-3 flex gap-2">
+        <input id="fixInput" type="text" placeholder="Recheck & correct (e.g., 'Move 25x10x4mm keyway to right end')" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400" />
+        <button onclick="runSelfAnalysisAndDraft(true)" class="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs">Recheck &amp; Fix</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- OTA Update Modal -->
+  <div id="otaModal" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-[#0F213C] border border-sky-600/60 rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-base text-white">OTA App &amp; Android APK Updater</h3>
+        <button onclick="closeModal('otaModal')" class="text-slate-400 hover:text-white text-sm">✕</button>
+      </div>
+      <div class="grid grid-cols-2 gap-3 text-xs bg-slate-950/70 p-3 rounded-xl border border-slate-800">
+        <div>
+          <div class="text-slate-400">Installed Version</div>
+          <div class="font-mono font-bold text-white mt-0.5">v1.2.3 (Build 105)</div>
+        </div>
+        <div>
+          <div class="text-slate-400">Remote GitHub OTA</div>
+          <div id="remoteVerText" class="font-mono font-bold text-emerald-400 mt-0.5">Checking...</div>
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-300 mb-1">GitHub Repo (owner/repo) or version.json URL</label>
+        <input id="otaRepoInput" type="text" placeholder="Ghostfreak013/Part-Drawings" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-300 mb-1">GitHub Token (Optional — only needed if repo is Private)</label>
+        <input id="otaTokenInput" type="password" placeholder="ghp_... (leave blank for public repo)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white" />
+      </div>
+      <div id="otaNotes" class="text-xs text-slate-300 bg-slate-950/60 p-3 rounded-lg border border-slate-800">
+        Configure your GitHub repository above so GearCAD Studio checks GitHub Releases automatically on every startup.
+      </div>
+      <div class="flex flex-wrap gap-2 justify-end">
+        <button onclick="checkOtaUpdates()" class="px-3 py-2 rounded-lg bg-sky-500 text-slate-950 font-bold text-xs">Check OTA Now</button>
+        <a id="apkDownloadLink" href="#" target="_blank" class="hidden px-3 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs">Download &amp; Install APK</a>
+        <button onclick="reloadServiceWorker()" class="px-3 py-2 rounded-lg bg-slate-800 text-slate-200 border border-slate-600 text-xs">Hot-Reload Web Cache</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- API Key & Title Block Modal -->
+  <div id="keyModal" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-[#0F213C] border border-sky-600/60 rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-base text-white">Gemini API &amp; Hot-Patch Title Block</h3>
+        <button onclick="closeModal('keyModal')" class="text-slate-400 hover:text-white text-sm">✕</button>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-300 mb-1">Gemini API Key (Stored Locally)</label>
+        <input id="apiKeyInput" type="password" placeholder="AIzaSy..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white" />
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-xs text-slate-300 mb-1">Company / Plant</label>
+          <input id="companyInput" type="text" value="PIONEER POLYLEATHER PVT. LTD." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-300 mb-1">Drawn By</label>
+          <input id="drawnByInput" type="text" value="PAWAN JOSHI" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="saveSettings()" class="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const INSTALLED_BUILD = 105;
+    const INSTALLED_VERSION = '1.2.3';
+    let capturedViews = [];
+    let mediaStream = null;
+    let scanMode = '3view';
+    let currentFacing = 'environment';
+    let videoSweepTimer = null;
+    const stepLabels = ['LEFT VIEW', 'RIGHT VIEW', 'TOP PLAN VIEW'];
+
+    function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+    function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+    function loadSettings() {
+      document.getElementById('apiKeyInput').value = localStorage.getItem('gearcad_api_key') || '';
+      document.getElementById('otaRepoInput').value = localStorage.getItem('gearcad_ota_repo') || 'Ghostfreak013/Part-Drawings';
+      document.getElementById('otaTokenInput').value = localStorage.getItem('gearcad_gh_token') || '';
+      document.getElementById('companyInput').value = localStorage.getItem('gearcad_company') || 'PIONEER POLYLEATHER PVT. LTD.';
+      document.getElementById('drawnByInput').value = localStorage.getItem('gearcad_drawn_by') || 'PAWAN JOSHI';
+    }
+
+    function saveSettings() {
+      localStorage.setItem('gearcad_api_key', document.getElementById('apiKeyInput').value.trim());
+      localStorage.setItem('gearcad_ota_repo', document.getElementById('otaRepoInput').value.trim());
+      localStorage.setItem('gearcad_company', document.getElementById('companyInput').value.trim());
+      localStorage.setItem('gearcad_drawn_by', document.getElementById('drawnByInput').value.trim());
+      closeModal('keyModal');
+    }
+
+    async function checkOtaUpdates() {
+      const repo = (document.getElementById('otaRepoInput').value || localStorage.getItem('gearcad_ota_repo') || 'Ghostfreak013/Part-Drawings').trim();
+      const remoteEl = document.getElementById('remoteVerText');
+      const notesEl = document.getElementById('otaNotes');
+      const dlLink = document.getElementById('apkDownloadLink');
+      if (!repo) {
+        remoteEl.textContent = 'Not Configured';
+        return;
+      }
+      const token = (document.getElementById('otaTokenInput')?.value || localStorage.getItem('gearcad_gh_token') || '').trim();
+      localStorage.setItem('gearcad_ota_repo', repo);
+      if (token) localStorage.setItem('gearcad_gh_token', token);
+      remoteEl.textContent = 'Checking...';
+      try {
+        const url = repo.startsWith('http') ? repo : `https://api.github.com/repos/${repo}/releases/latest`;
+        const headers = { 'Accept': 'application/vnd.github+json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const res = await fetch(url, { headers });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const tag = data.tag_name || data.version || `v${INSTALLED_VERSION}`;
+        const apkAsset = (data.assets || []).find(a => a.name && a.name.includes('latest.apk')) ||
+                         (data.assets || []).find(a => a.name && a.name.endsWith('.apk'));
+        remoteEl.textContent = tag;
+        notesEl.textContent = data.body || data.releaseNotes || 'Latest signed OTA release fetched from GitHub.';
+        if (apkAsset || data.apkUrl) {
+          dlLink.href = apkAsset ? apkAsset.browser_download_url : data.apkUrl;
+          dlLink.classList.remove('hidden');
+        }
+      } catch (e) {
+        remoteEl.textContent = 'Offline / Repo Private';
+        notesEl.textContent = 'Could not fetch GitHub Release. If Ghostfreak013/Part-Drawings is Private, enter a GitHub Token above or switch the repo to Public.';
+      }
+    }
+
+    async function reloadServiceWorker() {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      location.reload(true);
+    }
+
+    function clearViews() {
+      capturedViews = [];
+      renderThumbs();
+      document.getElementById('camStatusBanner').classList.add('hidden');
+    }
+
+    function triggerNativeCamera() {
+      if (scanMode === 'video') {
+        document.getElementById('nativeVideoInput').click();
+      } else {
+        document.getElementById('nativePhotoInput').click();
+      }
+    }
+
+    async function startCamera(mode) {
+      scanMode = mode;
+      stopCamera();
+      document.getElementById('camStatusBanner').classList.add('hidden');
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        fallbackToNativeCamera('Live WebView camera unsupported — opening native phone camera.');
+        return;
+      }
+
+      document.getElementById('cameraBox').classList.remove('hidden');
+      const nextStep = Math.min(capturedViews.length, 2);
+      document.getElementById('camGuideLabel').textContent = mode === 'video'
+        ? 'ORBIT OBJECT FOR 8 SECONDS...'
+        : `ALIGN STEP ${nextStep + 1}: ${stepLabels[nextStep]}`;
+
+      try {
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: currentFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+          });
+        } catch (primaryErr) {
+          // Retry without facingMode constraint for OEM Android WebView compatibility
+          mediaStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+
+        const vid = document.getElementById('camVideo');
+        vid.srcObject = mediaStream;
+        await vid.play();
+
+        if (mode === 'video') {
+          capturedViews = [];
+          renderThumbs();
+          let count = 0;
+          videoSweepTimer = setInterval(() => {
+            captureFrame(true);
+            count++;
+            if (count >= 4) {
+              clearInterval(videoSweepTimer);
+              videoSweepTimer = null;
+              stopCamera();
+              runSelfAnalysisAndDraft();
+            }
+          }, 1800);
+        }
+      } catch (err) {
+        stopCamera();
+        fallbackToNativeCamera(`Live camera blocked (${err.name || 'Permission'}). Opening native phone camera.`);
+      }
+    }
+
+    function fallbackToNativeCamera(reason) {
+      const banner = document.getElementById('camStatusBanner');
+      document.getElementById('camStatusText').textContent = reason;
+      banner.classList.remove('hidden');
+      triggerNativeCamera();
+    }
+
+    async function switchCamera() {
+      currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
+      await startCamera(scanMode);
+    }
+
+    function stopCamera() {
+      if (videoSweepTimer) {
+        clearInterval(videoSweepTimer);
+        videoSweepTimer = null;
+      }
+      if (mediaStream) {
+        mediaStream.getTracks().forEach(t => t.stop());
+        mediaStream = null;
+      }
+      document.getElementById('cameraBox').classList.add('hidden');
+    }
+
+    function captureFrame(fromVideoSweep = false) {
+      const vid = document.getElementById('camVideo');
+      if (!vid.videoWidth) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = vid.videoWidth;
+      canvas.height = vid.videoHeight;
+      canvas.getContext('2d').drawImage(vid, 0, 0);
+      const label = stepLabels[capturedViews.length] || `ORBIT ${capturedViews.length + 1}`;
+      capturedViews.push({ label, dataUrl: canvas.toDataURL('image/jpeg', 0.9) });
+      renderThumbs();
+
+      if (!fromVideoSweep) {
+        if (capturedViews.length < 3) {
+          document.getElementById('camGuideLabel').textContent = `ALIGN STEP ${capturedViews.length + 1}: ${stepLabels[capturedViews.length]}`;
+        } else {
+          stopCamera();
+          runSelfAnalysisAndDraft();
+        }
+      }
+    }
+
+    function handleNativePhoto(files) {
+      if (!files || !files.length) return;
+      const file = files[0];
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const label = stepLabels[capturedViews.length] || `VIEW ${capturedViews.length + 1}`;
+        capturedViews.push({ label, dataUrl: e.target.result });
+        renderThumbs();
+        document.getElementById('nativePhotoInput').value = '';
+        if (capturedViews.length >= 3) {
+          runSelfAnalysisAndDraft();
+        } else {
+          const banner = document.getElementById('camStatusBanner');
+          document.getElementById('camStatusText').textContent = `Captured ${label}. Tap to capture ${stepLabels[capturedViews.length]} or click Self-Analyze now.`;
+          banner.classList.remove('hidden');
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function extractVideoKeyframes(videoFile) {
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(videoFile);
+        const video = document.createElement('video');
+        video.muted = true;
+        video.playsInline = true;
+        video.src = url;
+
+        video.onloadedmetadata = async () => {
+          const dur = Math.max(video.duration || 4, 1);
+          const ratios = [0.15, 0.45, 0.75, 0.92];
+          const labels = ['LEFT (VIDEO)', 'FRONT (VIDEO)', 'TOP (VIDEO)', 'RIGHT (VIDEO)'];
+          const frames = [];
+          const canvas = document.createElement('canvas');
+
+          for (let i = 0; i < ratios.length; i++) {
+            await new Promise((r) => {
+              video.onseeked = r;
+              video.currentTime = Math.min(dur * ratios[i], dur - 0.1);
+            });
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+            frames.push({ label: labels[i], dataUrl: canvas.toDataURL('image/jpeg', 0.88) });
+          }
+          URL.revokeObjectURL(url);
+          resolve(frames);
+        };
+        video.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve([]);
+        };
+      });
+    }
+
+    async function handleFiles(files) {
+      if (!files || !files.length) return;
+      const fileArr = Array.from(files);
+      const videoFile = fileArr.find(f => f.type.startsWith('video/'));
+      if (videoFile) {
+        document.getElementById('auditBadge').textContent = 'EXTRACTING VIDEO...';
+        capturedViews = await extractVideoKeyframes(videoFile);
+        renderThumbs();
+        if (capturedViews.length) runSelfAnalysisAndDraft();
+        return;
+      }
+
+      capturedViews = [];
+      const imgs = fileArr.filter(f => f.type.startsWith('image/')).slice(0, 4);
+      let loaded = 0;
+      imgs.forEach((file, idx) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          capturedViews.push({ label: stepLabels[idx] || file.name, dataUrl: e.target.result });
+          loaded++;
+          renderThumbs();
+          if (loaded === imgs.length) {
+            runSelfAnalysisAndDraft();
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function renderThumbs() {
+      document.getElementById('viewCounter').textContent = `${capturedViews.length} / 3 Views`;
+      const strip = document.getElementById('thumbStrip');
+      strip.innerHTML = capturedViews.map(v => `
+        <div class="relative rounded-lg overflow-hidden border border-sky-500/50 bg-slate-950">
+          <img src="${v.dataUrl}" class="w-full h-16 object-cover" />
+          <span class="absolute bottom-0 inset-x-0 bg-black/75 text-[10px] font-mono text-center text-sky-300 py-0.5 truncate px-1">${v.label}</span>
+        </div>
+      `).join('');
+    }
+
+    async function runSelfAnalysisAndDraft(isCorrection = false) {
+      const apiKey = localStorage.getItem('gearcad_api_key');
+      if (!apiKey) {
+        openModal('keyModal');
+        return;
+      }
+      if (!capturedViews.length && !isCorrection) {
+        alert('Please scan or upload at least 1 photo/sketch first.');
+        return;
+      }
+      const auditEl = document.getElementById('auditOutput');
+      const badgeEl = document.getElementById('auditBadge');
+      const fixText = document.getElementById('fixInput').value.trim();
+      badgeEl.textContent = 'ANALYZING...';
+      auditEl.textContent = 'Stage 1: Self-analyzing object geometry, reconciling dimensions & gear/keyway math...';
+
+      const parts = [{
+        text: `You are a senior mechanical design engineer. Analyze the provided object image(s)/sketch(es) and output a concise engineering specification & dimensional audit in millimeters (mm), checking axial summation, gear module/PCD, and keyway placement. ${isCorrection && fixText ? 'Apply this user correction: ' + fixText : ''}`
+      }];
+      capturedViews.forEach(v => {
+        const b64 = v.dataUrl.split(',')[1];
+        const mime = v.dataUrl.split(';')[0].split(':')[1];
+        parts.push({ inline_data: { mime_type: mime, data: b64 } });
+      });
+
+      try {
+        const res1 = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts }] })
+        });
+        const data1 = await res1.json();
+        const specText = data1?.candidates?.[0]?.content?.parts?.[0]?.text || 'Specification extracted.';
+        auditEl.textContent = specText;
+        badgeEl.textContent = 'DRAFTING CAD...';
+
+        const company = localStorage.getItem('gearcad_company') || 'PIONEER POLYLEATHER PVT. LTD.';
+        const drawnBy = localStorage.getItem('gearcad_drawn_by') || 'PAWAN JOSHI';
+
+        // Stage 2: Free-Tier Vector CAD (SVG -> High-DPI PNG) via gemini-2.5-flash (Zero 429 Image Quota Errors)
+        const svgPrompt = `You are an expert CAD drafting engine. Output ONLY a complete, valid, self-contained <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 850" width="1200" height="850"> representing a crisp 2D mechanical engineering drawing in THIRD-ANGLE ORTHOGRAPHIC PROJECTION.
+Rules:
+1. Pure white background (<rect width="1200" height="850" fill="#FFFFFF"/>) with a crisp black outer drawing border (x=25, y=25, width=1150, height=800, stroke="#000000", stroke-width="2.5").
+2. Draw aligned Third-Angle Orthographic views:
+   - TOP VIEW (Plan) directly above FRONT VIEW (centered horizontally on the same vertical projection axis).
+   - FRONT VIEW (Elevation) in the lower-left / center-left area.
+   - RIGHT-HAND SIDE VIEW directly to the right of FRONT VIEW (aligned on the same horizontal centerline).
+3. Use black (#000000, stroke-width 2.2) for visible object outlines, dashed black (stroke-dasharray="6,4", stroke-width 1.4) for hidden features, red/gray dash-dot (stroke-dasharray="14,4,3,4", stroke-width 1) for centerlines, and royal blue (#1D4ED8, stroke-width 1.3) for extension lines, dimension lines, arrowheads (<marker>), and crisp sans-serif dimension text in mm.
+4. Bottom-right Title Block (x=760, y=675, width=415, height=150) containing:
+   - Standard Third-Angle Projection symbol (concentric circles on left, trapezoid on right)
+   - Company: ${company}
+   - Drawn By: ${drawnBy}
+   - Text: "3RD ANGLE PROJECTION", "SCALE: 1:1", "ALL DIMENSIONS IN mm", "REV: A"
+5. Do NOT wrap in markdown or add any explanation. Return ONLY the raw <svg>...</svg> markup.
+
+Engineering Specification:
+${specText}
+${fixText ? 'Apply User Correction: ' + fixText : ''}`;
+
+        const svgParts = [{ text: svgPrompt }];
+        if (capturedViews[0]) {
+          svgParts.push({
+            inline_data: {
+              mime_type: capturedViews[0].dataUrl.split(';')[0].split(':')[1],
+              data: capturedViews[0].dataUrl.split(',')[1]
+            }
+          });
+        }
+
+        const res2 = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: svgParts }] })
+        });
+        const data2 = await res2.json();
+        const rawText = data2?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+        const svgMatch = rawText.match(/<svg[\s\S]*?<\/svg>/i);
+
+        if (svgMatch) {
+          let svgCode = svgMatch[0];
+          if (!svgCode.includes('xmlns="http://www.w3.org/2000/svg"')) {
+            svgCode = svgCode.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+          }
+          window._lastCadSvg = svgCode;
+          const pngDataUrl = await svgToHighDpiPng(svgCode, 1600, 1133);
+          const cadImg = document.getElementById('cadImage');
+          cadImg.src = pngDataUrl;
+          cadImg.classList.remove('hidden');
+          document.getElementById('cadPlaceholder').classList.add('hidden');
+          document.getElementById('dlSvgBtn').classList.remove('hidden');
+          document.getElementById('statusLine').textContent = 'Vector CAD (Free Tier • gemini-2.5-flash) • 3rd-Angle Projection • mm';
+          badgeEl.textContent = 'VECTOR CAD PASS';
+        } else {
+          badgeEl.textContent = 'DRAFT FAILED';
+          auditEl.textContent += '\n\n[Vector CAD Response]: ' + JSON.stringify(data2).slice(0, 350);
+        }
+      } catch (err) {
+        badgeEl.textContent = 'ERROR';
+        auditEl.textContent = 'Error: ' + err.message;
+      }
+    }
+
+    function svgToHighDpiPng(svgString, width = 1600, height = 1133) {
+      return new Promise((resolve) => {
+        const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(svgBlob);
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          URL.revokeObjectURL(url);
+          resolve(canvas.toDataURL('image/png'));
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgString));
+        };
+        img.src = url;
+      });
+    }
+
+    function downloadSvg() {
+      if (!window._lastCadSvg) return;
+      const blob = new Blob([window._lastCadSvg], { type: 'image/svg+xml;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'GearCAD-3rd-Angle-Drawing.svg';
+      a.click();
+    }
+
+    function downloadDrawing() {
+      const img = document.getElementById('cadImage');
+      if (!img.src) return;
+      const a = document.createElement('a');
+      a.href = img.src;
+      a.download = 'GearCAD-3rd-Angle-Drawing.png';
+      a.click();
+    }
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+    loadSettings();
+    checkOtaUpdates();
+  </script>
+</body>
+</html>
