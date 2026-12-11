@@ -202,6 +202,7 @@ jobs:
                 git config user.email "github-actions[bot]@users.noreply.github.com"
                 git add -f pm-release.jks
                 git commit -m "Add pm-release.jks signing keystore for OTA updates [skip ci]"
+                git pull --rebase --autostash origin "${{ github.ref_name }}"
                 git push origin "HEAD:${{ github.ref_name }}"
               )
             fi
