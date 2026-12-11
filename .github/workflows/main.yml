@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Locate or Auto-Initialize Project Root
         id: locate
@@ -178,8 +180,31 @@ jobs:
             echo "Decoding KEYSTORE_BASE64 secret -> $TARGET_KS"
             echo "$KEYSTORE_BASE64" | base64 -d > "$TARGET_KS"
           else
-            echo "::error::pm-release.jks not found! Upload pm-release.jks to your repo root OR add it as GitHub Secret ANDROID_KEYSTORE_BASE64."
-            exit 1
+            echo "pm-release.jks not found — generating once and saving to repo root for future OTA updates..."
+            keytool -genkeypair -v \
+              -keystore "${{ github.workspace }}/pm-release.jks" \
+              -storetype JKS \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "$KEY_ALIAS" \
+              -storepass "$KEYSTORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=UtilityPM, OU=Maintenance, O=Pioneer, L=Rudrapur, ST=UK, C=IN"
+
+            cp "${{ github.workspace }}/pm-release.jks" "$TARGET_KS"
+
+            # Commit pm-release.jks back to repo so all future builds keep the exact same OTA signing key
+            if [ "${{ github.ref_type }}" = "branch" ]; then
+              (
+                cd "${{ github.workspace }}"
+                git config user.name "github-actions[bot]"
+                git config user.email "github-actions[bot]@users.noreply.github.com"
+                git add -f pm-release.jks
+                git commit -m "Add pm-release.jks signing keystore for OTA updates [skip ci]"
+                git push origin "HEAD:${{ github.ref_name }}"
+              )
+            fi
           fi
 
           keytool -list -v -keystore "$TARGET_KS" -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" | grep -E "Alias name:|Owner:|Issuer:|SHA256:"
