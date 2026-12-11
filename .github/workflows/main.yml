@@ -18,28 +18,74 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Locate Project Root (Handles Subfolders or Uploaded ZIP)
+      - name: Locate or Auto-Initialize Project Root
         id: locate
         run: |
+          echo "=== Repository Contents ==="
+          ls -la
+
           if [ ! -f "package.json" ]; then
-            FOUND_PKG=$(find . -maxdepth 3 -name "package.json" | head -n 1)
+            FOUND_PKG=$(find . -maxdepth 4 -name "package.json" | head -n 1)
             if [ -z "$FOUND_PKG" ]; then
-              ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+              ZIP_FILE=$(find . -maxdepth 3 -name "*.zip" | head -n 1)
               if [ -n "$ZIP_FILE" ]; then
                 echo "Unzipping $ZIP_FILE..."
                 unzip -o "$ZIP_FILE" -d .
-                FOUND_PKG=$(find . -maxdepth 3 -name "package.json" | head -n 1)
+                FOUND_PKG=$(find . -maxdepth 4 -name "package.json" | head -n 1)
               fi
             fi
+
             if [ -n "$FOUND_PKG" ]; then
               APP_DIR=$(dirname "$FOUND_PKG")
+            elif [ -f "www/index.html" ] || [ -f "index.html" ]; then
+              echo "index.html found without package.json — auto-creating Capacitor config files..."
+              APP_DIR="."
+              mkdir -p www
+              if [ -f "index.html" ] && [ ! -f "www/index.html" ]; then
+                cp index.html www/index.html
+              fi
+              cat <<'EOF' > package.json
+          {
+            "name": "gearcad-studio",
+            "version": "1.2.1",
+            "dependencies": {
+              "@capacitor/core": "^7.0.0",
+              "@capacitor/android": "^7.0.0"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^7.0.0",
+              "@capacitor/assets": "^3.0.5"
+            }
+          }
+          EOF
+              if [ ! -f "capacitor.config.json" ]; then
+                cat <<'EOF' > capacitor.config.json
+          {
+            "appId": "com.pawan.gearcadstudio",
+            "appName": "GearCAD Studio",
+            "webDir": "www",
+            "bundledWebRuntime": false,
+            "server": {
+              "androidScheme": "https",
+              "cleartext": true
+            },
+            "android": {
+              "allowMixedContent": true
+            }
+          }
+          EOF
+              fi
+              if [ ! -f "version.json" ]; then
+                echo '{"version":"1.2.1"}' > version.json
+              fi
             else
-              echo "::error::package.json not found! Upload the extracted files or GearCAD-Studio ZIP to your repository root."
+              echo "::error::Neither package.json, a *.zip archive, nor index.html was found in the repository! Upload GearCAD-Studio-v1.2.1.zip to your repository root."
               exit 1
             fi
           else
             APP_DIR="."
           fi
+
           echo "Detected project directory: $APP_DIR"
           echo "app_dir=${APP_DIR}" >> "$GITHUB_OUTPUT"
 
@@ -132,11 +178,10 @@ jobs:
             echo "Decoding KEYSTORE_BASE64 secret -> $TARGET_KS"
             echo "$KEYSTORE_BASE64" | base64 -d > "$TARGET_KS"
           else
-            echo "::error::pm-release.jks not found! To keep OTA updates working with the same certificate, upload pm-release.jks to your repo root OR add it as GitHub Secret ANDROID_KEYSTORE_BASE64."
+            echo "::error::pm-release.jks not found! Upload pm-release.jks to your repo root OR add it as GitHub Secret ANDROID_KEYSTORE_BASE64."
             exit 1
           fi
 
-          # Verify keystore alias & certificate owner before building
           keytool -list -v -keystore "$TARGET_KS" -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" | grep -E "Alias name:|Owner:|Issuer:|SHA256:"
 
       - name: Configure Monotonic VersionCode, VersionName & Release Signing in build.gradle
@@ -150,7 +195,7 @@ jobs:
           if [ -f "version.json" ]; then
             BASE_VER=$(node -p "require('./version.json').version")
           else
-            BASE_VER="1.2.2"
+            BASE_VER="1.2.1"
           fi
           BUILD_NUM=$((100 + ${{ github.run_number }}))
           TAG_VER="${{ github.ref_name }}"
@@ -162,7 +207,6 @@ jobs:
           echo "app_ver=${APP_VER}" >> "$GITHUB_OUTPUT"
           echo "build_num=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
 
-          # Update versionCode, versionName, and inject release signingConfig
           BUILD_NUM="${BUILD_NUM}" APP_VER="${APP_VER}" node -e '
             const fs = require("fs");
             const p = "android/app/build.gradle";
@@ -213,7 +257,6 @@ jobs:
             exit 1
           fi
 
-          # Verify APK signature with apksigner
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
             "$APKSIGNER" verify --print-certs "$APK_SRC"
