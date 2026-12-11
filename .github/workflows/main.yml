@@ -47,7 +47,7 @@ jobs:
               cat <<'EOF' > package.json
           {
             "name": "gearcad-studio",
-            "version": "1.2.1",
+            "version": "1.2.2",
             "dependencies": {
               "@capacitor/core": "^7.0.0",
               "@capacitor/android": "^7.0.0"
@@ -76,10 +76,10 @@ jobs:
           EOF
               fi
               if [ ! -f "version.json" ]; then
-                echo '{"version":"1.2.1"}' > version.json
+                echo '{"version":"1.2.2"}' > version.json
               fi
             else
-              echo "::error::Neither package.json, a *.zip archive, nor index.html was found in the repository! Upload GearCAD-Studio-v1.2.1.zip to your repository root."
+              echo "::error::Neither package.json, a *.zip archive, nor index.html was found in the repository! Upload GearCAD-Studio-v1.2.2.zip to your repository root."
               exit 1
             fi
           else
@@ -195,7 +195,7 @@ jobs:
           if [ -f "version.json" ]; then
             BASE_VER=$(node -p "require('./version.json').version")
           else
-            BASE_VER="1.2.1"
+            BASE_VER="1.2.2"
           fi
           BUILD_NUM=$((100 + ${{ github.run_number }}))
           TAG_VER="${{ github.ref_name }}"
@@ -226,14 +226,14 @@ jobs:
               "    buildTypes {"
             ].join("\n    ");
 
-            if (!g.includes("signingConfigs {")) {
-              g = g.replace(/buildTypes\s*\{/, signingBlock);
-            }
             if (!g.includes("signingConfig signingConfigs.release")) {
               g = g.replace(
-                /release\s*\{/,
-                "release {\n            signingConfig signingConfigs.release"
+                /(buildTypes\s*\{\s*release\s*\{)/,
+                "$1\n            signingConfig signingConfigs.release"
               );
+            }
+            if (!g.includes("signingConfigs {")) {
+              g = g.replace(/buildTypes\s*\{/, signingBlock);
             }
             fs.writeFileSync(p, g);
             console.log("Configured build.gradle with versionCode=" + process.env.BUILD_NUM + ", versionName=" + process.env.APP_VER + " and release signingConfig");
