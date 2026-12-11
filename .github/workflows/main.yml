@@ -18,12 +18,35 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Locate Project Root (Handles Subfolders or Uploaded ZIP)
+        id: locate
+        run: |
+          if [ ! -f "package.json" ]; then
+            FOUND_PKG=$(find . -maxdepth 3 -name "package.json" | head -n 1)
+            if [ -z "$FOUND_PKG" ]; then
+              ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+              if [ -n "$ZIP_FILE" ]; then
+                echo "Unzipping $ZIP_FILE..."
+                unzip -o "$ZIP_FILE" -d .
+                FOUND_PKG=$(find . -maxdepth 3 -name "package.json" | head -n 1)
+              fi
+            fi
+            if [ -n "$FOUND_PKG" ]; then
+              APP_DIR=$(dirname "$FOUND_PKG")
+            else
+              echo "::error::package.json not found! Upload the extracted files from GearCAD-Studio-v1.2.0.zip (or the zip itself) to your repository root."
+              exit 1
+            fi
+          else
+            APP_DIR="."
+          fi
+          echo "Detected project directory: $APP_DIR"
+          echo "app_dir=${APP_DIR}" >> "$GITHUB_OUTPUT"
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: package.json
 
       - name: Setup Java JDK 21 (Temurin)
         uses: actions/setup-java@v4
@@ -32,10 +55,12 @@ jobs:
           java-version: '21'
 
       - name: Install Capacitor & Asset Dependencies
+        working-directory: ${{ steps.locate.outputs.app_dir }}
         run: |
           npm install --no-audit --no-fund
 
       - name: Add Android Platform & Generate Custom GearCAD Icons
+        working-directory: ${{ steps.locate.outputs.app_dir }}
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
@@ -47,8 +72,13 @@ jobs:
 
       - name: Configure Monotonic VersionCode & VersionName
         id: meta
+        working-directory: ${{ steps.locate.outputs.app_dir }}
         run: |
-          BASE_VER=$(node -p "require('./version.json').version")
+          if [ -f "version.json" ]; then
+            BASE_VER=$(node -p "require('./version.json').version")
+          else
+            BASE_VER="1.2.0"
+          fi
           BUILD_NUM=$((100 + ${{ github.run_number }}))
           TAG_VER="${{ github.ref_name }}"
           if [[ "$TAG_VER" == v* ]]; then
@@ -56,8 +86,8 @@ jobs:
           else
             APP_VER="${BASE_VER}"
           fi
-          echo "app_ver=${APP_VER}" >> $GITHUB_OUTPUT
-          echo "build_num=${BUILD_NUM}" >> $GITHUB_OUTPUT
+          echo "app_ver=${APP_VER}" >> "$GITHUB_OUTPUT"
+          echo "build_num=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
 
           GRADLE_FILE="android/app/build.gradle"
           if [ -f "$GRADLE_FILE" ]; then
@@ -66,15 +96,16 @@ jobs:
           fi
 
       - name: Build Android APK (Signed if Keystore Secrets Exist, Else Debug APK)
+        working-directory: ${{ steps.locate.outputs.app_dir }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          mkdir -p "${{ github.workspace }}/release-out"
           cd android
           chmod +x gradlew
-          mkdir -p ../release-out
 
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
@@ -83,10 +114,10 @@ jobs:
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-            cp app/build/outputs/apk/release/app-release.apk "../release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk"
+            cp app/build/outputs/apk/release/app-release.apk "${{ github.workspace }}/release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk"
           else
             ./gradlew assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk "../release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk"
+            cp app/build/outputs/apk/debug/app-debug.apk "${{ github.workspace }}/release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk"
           fi
 
       - name: Generate OTA version.json Manifest
@@ -94,7 +125,7 @@ jobs:
           REPO="${{ github.repository }}"
           APP_VER="${{ steps.meta.outputs.app_ver }}"
           BUILD_NUM="${{ steps.meta.outputs.build_num }}"
-          cat <<EOF > release-out/version.json
+          cat <<EOF > "${{ github.workspace }}/release-out/version.json"
           {
             "appName": "GearCAD Studio",
             "packageId": "com.pawan.gearcadstudio",
@@ -111,9 +142,10 @@ jobs:
         with:
           name: GearCAD-Studio-APK-v${{ steps.meta.outputs.app_ver }}
           path: release-out/*
+          retention-days: 7
 
       - name: Publish GitHub Release for In-App OTA Updater
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.meta.outputs.app_ver }}-b${{ steps.meta.outputs.build_num }}
           name: GearCAD Studio v${{ steps.meta.outputs.app_ver }} (Build ${{ steps.meta.outputs.build_num }})
