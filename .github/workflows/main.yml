@@ -41,7 +41,7 @@ jobs:
             APP_DIR="."
           fi
           echo "Detected project directory: $APP_DIR"
-          echo "app_dir=${APP_DIR}" >> "$GITHUB_OUTPUT"
+          echo "app_dir=${APP_DIR}" >> $GITHUB_OUTPUT
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -86,8 +86,8 @@ jobs:
           else
             APP_VER="${BASE_VER}"
           fi
-          echo "app_ver=${APP_VER}" >> "$GITHUB_OUTPUT"
-          echo "build_num=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
+          echo "app_ver=${APP_VER}" >> $GITHUB_OUTPUT
+          echo "build_num=${BUILD_NUM}" >> $GITHUB_OUTPUT
 
           GRADLE_FILE="android/app/build.gradle"
           if [ -f "$GRADLE_FILE" ]; then
@@ -137,14 +137,7 @@ jobs:
           }
           EOF
 
-      - name: Upload APK Workflow Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: GearCAD-Studio-APK-v${{ steps.meta.outputs.app_ver }}
-          path: release-out/*
-          retention-days: 7
-
-      - name: Publish GitHub Release for In-App OTA Updater
+      - name: Publish GitHub Release for In-App OTA Updater (Bypasses Artifact Quota)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.meta.outputs.app_ver }}-b${{ steps.meta.outputs.build_num }}
