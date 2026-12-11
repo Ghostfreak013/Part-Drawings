@@ -1,4 +1,4 @@
-name: Build & Release GearCAD Studio APK (OTA Enabled)
+name: Build & Release GearCAD Studio APK (Signed OTA)
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Build Signed / Release Android APK
+    name: Build Signed Release Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -34,7 +34,7 @@ jobs:
             if [ -n "$FOUND_PKG" ]; then
               APP_DIR=$(dirname "$FOUND_PKG")
             else
-              echo "::error::package.json not found! Upload the extracted files from GearCAD-Studio ZIP (or the ZIP itself) to your repository root."
+              echo "::error::package.json not found! Upload the extracted files or GearCAD-Studio ZIP to your repository root."
               exit 1
             fi
           else
@@ -110,14 +110,47 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure Monotonic VersionCode & VersionName
+      - name: Prepare Release Keystore (pm-release.jks -> release.keystore)
+        working-directory: ${{ steps.locate.outputs.app_dir }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'pmkey' }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS || secrets.KEYSTORE_PASSWORD || 'Pmkey2026' }}
+          KEY_PASS: ${{ secrets.KEY_PASS || secrets.KEY_PASSWORD || 'Pmkey2026' }}
+        run: |
+          TARGET_KS="android/app/release.keystore"
+          FOUND_KS=$(find "${{ github.workspace }}" -maxdepth 3 \( -name "pm-release.jks" -o -name "release.keystore" \) ! -path "*/android/app/release.keystore" | head -n 1)
+
+          if [ -n "$FOUND_KS" ]; then
+            echo "Found keystore in repo: $FOUND_KS -> copying to $TARGET_KS"
+            cp "$FOUND_KS" "$TARGET_KS"
+          elif [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Decoding ANDROID_KEYSTORE_BASE64 secret -> $TARGET_KS"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$TARGET_KS"
+          elif [ -n "$KEYSTORE_BASE64" ]; then
+            echo "Decoding KEYSTORE_BASE64 secret -> $TARGET_KS"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$TARGET_KS"
+          else
+            echo "::error::pm-release.jks not found! To keep OTA updates working with the same certificate, upload pm-release.jks to your repo root OR add it as GitHub Secret ANDROID_KEYSTORE_BASE64."
+            exit 1
+          fi
+
+          # Verify keystore alias & certificate owner before building
+          keytool -list -v -keystore "$TARGET_KS" -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" | grep -E "Alias name:|Owner:|Issuer:|SHA256:"
+
+      - name: Configure Monotonic VersionCode, VersionName & Release Signing in build.gradle
         id: meta
         working-directory: ${{ steps.locate.outputs.app_dir }}
+        env:
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'pmkey' }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS || secrets.KEYSTORE_PASSWORD || 'Pmkey2026' }}
+          KEY_PASS: ${{ secrets.KEY_PASS || secrets.KEY_PASSWORD || 'Pmkey2026' }}
         run: |
           if [ -f "version.json" ]; then
             BASE_VER=$(node -p "require('./version.json').version")
           else
-            BASE_VER="1.2.1"
+            BASE_VER="1.2.2"
           fi
           BUILD_NUM=$((100 + ${{ github.run_number }}))
           TAG_VER="${{ github.ref_name }}"
@@ -129,36 +162,65 @@ jobs:
           echo "app_ver=${APP_VER}" >> "$GITHUB_OUTPUT"
           echo "build_num=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
 
-          GRADLE_FILE="android/app/build.gradle"
-          if [ -f "$GRADLE_FILE" ]; then
-            sed -i "s/versionCode [0-9]*/versionCode ${BUILD_NUM}/g" "$GRADLE_FILE"
-            sed -i "s/versionName \"[^\"]*\"/versionName \"${APP_VER}\"/g" "$GRADLE_FILE"
-          fi
+          # Update versionCode, versionName, and inject release signingConfig
+          BUILD_NUM="${BUILD_NUM}" APP_VER="${APP_VER}" node -e '
+            const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            g = g.replace(/versionCode\s+\d+/, "versionCode " + process.env.BUILD_NUM);
+            g = g.replace(/versionName\s+"[^"]*"/, "versionName \"" + process.env.APP_VER + "\"");
 
-      - name: Build Android APK (Signed if Keystore Secrets Exist, Else Debug APK)
+            const signingBlock = [
+              "signingConfigs {",
+              "        release {",
+              "            storeFile file(\"release.keystore\")",
+              "            storePassword System.getenv(\"KEYSTORE_PASS\") ?: \"Pmkey2026\"",
+              "            keyAlias System.getenv(\"KEY_ALIAS\") ?: \"pmkey\"",
+              "            keyPassword System.getenv(\"KEY_PASS\") ?: \"Pmkey2026\"",
+              "        }",
+              "    }",
+              "    buildTypes {"
+            ].join("\n    ");
+
+            if (!g.includes("signingConfigs {")) {
+              g = g.replace(/buildTypes\s*\{/, signingBlock);
+            }
+            if (!g.includes("signingConfig signingConfigs.release")) {
+              g = g.replace(
+                /release\s*\{/,
+                "release {\n            signingConfig signingConfigs.release"
+              );
+            }
+            fs.writeFileSync(p, g);
+            console.log("Configured build.gradle with versionCode=" + process.env.BUILD_NUM + ", versionName=" + process.env.APP_VER + " and release signingConfig");
+          '
+
+      - name: Build Signed Release Android APK
         working-directory: ${{ steps.locate.outputs.app_dir }}
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'pmkey' }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS || secrets.KEYSTORE_PASSWORD || 'Pmkey2026' }}
+          KEY_PASS: ${{ secrets.KEY_PASS || secrets.KEY_PASSWORD || 'Pmkey2026' }}
         run: |
           mkdir -p "${{ github.workspace }}/release-out"
           cd android
           chmod +x gradlew
+          ./gradlew assembleRelease
 
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
-            ./gradlew assembleRelease \
-              -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-            cp app/build/outputs/apk/release/app-release.apk "${{ github.workspace }}/release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk"
-          else
-            ./gradlew assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk "${{ github.workspace }}/release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk"
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "::error::Signed release APK not found at $APK_SRC"
+            exit 1
           fi
+
+          # Verify APK signature with apksigner
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK_SRC"
+          fi
+
+          cp "$APK_SRC" "${{ github.workspace }}/release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk"
+          cp "$APK_SRC" "${{ github.workspace }}/release-out/GearCAD-Studio-latest.apk"
 
       - name: Generate OTA version.json Manifest
         run: |
@@ -171,13 +233,16 @@ jobs:
             "packageId": "com.pawan.gearcadstudio",
             "version": "${APP_VER}",
             "versionCode": ${BUILD_NUM},
+            "signedBy": "CN=UtilityPM, OU=Maintenance, O=Pioneer, L=Rudrapur, ST=UK, C=IN",
+            "keyAlias": "pmkey",
             "releaseDate": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-            "apkUrl": "https://github.com/${REPO}/releases/latest/download/GearCAD-Studio-v${APP_VER}.apk",
-            "releaseNotes": "v${APP_VER} (Build #${BUILD_NUM}): Fixed Android CAMERA permission, native camera fallback, video keyframe extraction, and top status-bar safe area spacing."
+            "apkUrl": "https://github.com/${REPO}/releases/latest/download/GearCAD-Studio-latest.apk",
+            "versionedApkUrl": "https://github.com/${REPO}/releases/latest/download/GearCAD-Studio-v${APP_VER}.apk",
+            "releaseNotes": "Signed OTA Release v${APP_VER} (Build #${BUILD_NUM}) using pm-release.jks (pmkey)."
           }
           EOF
 
-      - name: Publish GitHub Release for In-App OTA Updater (Bypasses Artifact Quota)
+      - name: Publish Signed GitHub Release for In-App OTA Updater
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.meta.outputs.app_ver }}-b${{ steps.meta.outputs.build_num }}
@@ -185,4 +250,5 @@ jobs:
           generate_release_notes: true
           files: |
             release-out/GearCAD-Studio-v${{ steps.meta.outputs.app_ver }}.apk
+            release-out/GearCAD-Studio-latest.apk
             release-out/version.json
