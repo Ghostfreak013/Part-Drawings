@@ -1,0 +1,1585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0A1628" />
+  <title>GearCAD Studio v1.2.8 — Operator Scan-to-CAD (JPG / PDF / Excel)</title>
+  <link rel="icon" type="image/png" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-512.png" />
+  <link rel="manifest" href="./manifest.json" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    body {
+      background: #0A1628;
+      color: #F8FAFC;
+      font-family: system-ui, -apple-system, sans-serif;
+      padding-bottom: calc(var(--safe-bottom) + 20px);
+      -webkit-tap-highlight-color: transparent;
+    }
+    .app-header {
+      padding-top: calc(var(--safe-top) + 12px);
+      padding-bottom: 12px;
+      padding-left: 16px;
+      padding-right: 16px;
+    }
+    .bp-grid {
+      background-color: #0A1628;
+      background-image: linear-gradient(to right, #142947 1px, transparent 1px),
+                        linear-gradient(to bottom, #142947 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+    .cad-paper { background: #FFFFFF; box-shadow: 0 20px 50px rgba(0,0,0,0.65); }
+    #toastBox { transition: opacity 0.25s ease, transform 0.25s ease; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bp-grid">
+  <!-- Toast Notification -->
+  <div id="toastBox" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-[100] pointer-events-none opacity-0 translate-y-3">
+    <div id="toastMsg" class="px-4 py-2.5 rounded-xl bg-slate-900/95 border border-sky-400/60 text-xs font-medium text-white shadow-2xl whitespace-nowrap max-w-[92vw] truncate"></div>
+  </div>
+
+  <!-- Header -->
+  <header class="app-header border-b border-sky-900/70 bg-[#0A1628]/95 backdrop-blur flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30">
+    <div class="flex items-center gap-3">
+      <img src="./icon-192.png" alt="GearCAD Studio Icon" class="w-11 h-11 rounded-xl border border-sky-400/50 shadow-lg shrink-0" />
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="font-bold text-lg tracking-tight text-white">GearCAD <span class="text-sky-400">Studio</span></h1>
+          <span class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/40">3RD-ANGLE PRO</span>
+        </div>
+        <p class="text-xs text-slate-400">Object / Paper Scan • Operator Dimensions • JPG / PDF / Excel</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 flex-wrap">
+      <button onclick="openModal('otaModal')" id="otaBadge" class="px-3 py-1.5 rounded-lg text-xs font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/25 transition flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span>v1.2.8 • OTA</span>
+      </button>
+      <button onclick="openModal('keyModal')" id="modelBadgeBtn" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 transition">
+        API &amp; Gemini Pro
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <!-- Left Column: Step 1 (Scan & Part Info) + Step 2 (Operator Dimensions) -->
+    <section class="lg:col-span-5 space-y-4">
+      <!-- STEP 1: SCAN OBJECT OR PAPER DRAWING -->
+      <div class="bg-[#0F213C]/90 border border-sky-800/60 rounded-2xl p-4 shadow-xl space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold uppercase tracking-wider text-sky-300">1. Scan Object or Paper Drawing</h2>
+          <span id="viewCounter" class="text-xs font-mono text-amber-300">0 / 3 Views</span>
+        </div>
+
+        <!-- Source Mode Toggle -->
+        <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
+          <button id="modeObjectBtn" onclick="setSourceType('object')" class="py-2 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 transition">
+            ⚙️ Physical Object
+          </button>
+          <button id="modePaperBtn" onclick="setSourceType('paper')" class="py-2 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition">
+            📄 Paper Drawing / Sketch
+          </button>
+        </div>
+
+        <!-- Object Name & Drawing Number -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-300 mb-1">Object / Part Name *</label>
+            <input id="objectNameInput" type="text" placeholder="e.g., 15-Tooth Spur Pinion" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-300 mb-1">Drawing No. / Machine</label>
+            <input id="drawingNoInput" type="text" placeholder="e.g., DWG-2026-01 / Calender" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400" />
+          </div>
+        </div>
+
+        <!-- Camera Buttons -->
+        <div class="grid grid-cols-2 gap-2">
+          <button onclick="startCamera('3view')" class="py-2.5 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.98] text-slate-950 font-bold text-xs transition shadow">
+            📷 Scan Camera
+          </button>
+          <button onclick="startCamera('video')" class="py-2.5 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-slate-950 font-bold text-xs transition shadow">
+            🎥 8s Video Orbit
+          </button>
+        </div>
+
+        <!-- Direct Native Camera Fallback Inputs -->
+        <input type="file" id="nativePhotoInput" accept="image/*" capture="environment" class="hidden" onchange="handleNativePhoto(this.files)" />
+        <input type="file" id="nativeVideoInput" accept="video/*" capture="environment" class="hidden" onchange="handleFiles(this.files)" />
+
+        <div id="camStatusBanner" class="hidden p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/50 text-xs text-amber-200 flex items-center justify-between gap-2">
+          <span id="camStatusText">Using native camera capture...</span>
+          <button onclick="triggerNativeCamera()" class="px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950 font-bold text-[11px] shrink-0">Open Camera</button>
+        </div>
+
+        <label class="block border-2 border-dashed border-sky-700/80 hover:border-sky-400 rounded-xl p-3.5 text-center cursor-pointer transition bg-slate-950/40">
+          <input type="file" id="fileInput" accept="image/*,video/*" multiple class="hidden" onchange="handleFiles(this.files)" />
+          <div class="text-xs font-semibold text-sky-300">Upload Object Photo, Paper Drawing, or Video</div>
+          <div class="text-[11px] text-slate-400 mt-0.5">AI detects geometry &amp; creates blank dimension fields for operator entry</div>
+        </label>
+
+        <!-- Live Camera Viewfinder -->
+        <div id="cameraBox" class="hidden relative rounded-xl overflow-hidden border border-sky-400 bg-black">
+          <video id="camVideo" autoplay playsinline muted class="w-full h-56 object-cover"></video>
+          <div class="absolute inset-0 pointer-events-none border-2 border-sky-400/50 m-4 flex items-center justify-center">
+            <span id="camGuideLabel" class="bg-slate-950/80 text-amber-300 text-xs font-mono px-2.5 py-1 rounded border border-amber-400/50">ALIGN VIEW</span>
+          </div>
+          <div class="p-2 bg-slate-950 flex items-center justify-between gap-2">
+            <button id="captureBtn" onclick="captureFrame()" class="flex-1 py-2 rounded-lg bg-sky-500 text-slate-950 font-bold text-xs">Capture View</button>
+            <button onclick="switchCamera()" class="px-3 py-2 rounded-lg bg-slate-800 text-sky-300 text-xs">Flip</button>
+            <button onclick="stopCamera()" class="px-3 py-2 rounded-lg bg-slate-800 text-slate-300 text-xs">Close</button>
+          </div>
+        </div>
+
+        <!-- Captured Thumbnails -->
+        <div id="thumbStrip" class="grid grid-cols-3 gap-2"></div>
+
+        <div class="flex gap-2">
+          <button onclick="analyzeForOperatorDimensions()" id="detectBtn" class="flex-1 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 active:scale-[0.98] text-white font-bold text-xs transition disabled:opacity-50">
+            🔍 Detect Geometry &amp; Prepare Dimension Form
+          </button>
+          <button onclick="clearViews()" class="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs border border-slate-700">
+            Clear
+          </button>
+        </div>
+      </div>
+
+      <!-- STEP 2: OPERATOR DIMENSION ENTRY FORM -->
+      <div class="bg-[#0F213C]/90 border border-sky-800/60 rounded-2xl p-4 shadow-xl space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold uppercase tracking-wider text-amber-300">2. Operator Dimensions (mm)</h2>
+            <p class="text-[11px] text-slate-400">Fill measured values below, then tap Submit to draft CAD</p>
+          </div>
+          <span id="auditBadge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">READY</span>
+        </div>
+
+        <!-- Editable Dimension Rows -->
+        <div id="dimList" class="space-y-2 max-h-72 overflow-y-auto pr-1"></div>
+
+        <!-- Render Engine Toggle -->
+        <div class="grid grid-cols-2 gap-1.5 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
+          <button id="engineParametricBtn" onclick="setRenderEngine('parametric')" class="py-1.5 rounded-lg text-[11px] font-bold bg-emerald-500 text-slate-950 transition">
+            📐 Parametric CAD (Free)
+          </button>
+          <button id="engineHdBtn" onclick="setRenderEngine('hd')" class="py-1.5 rounded-lg text-[11px] font-bold text-slate-300 hover:text-white transition">
+            ✨ HD AI Blueprint (Billing)
+          </button>
+        </div>
+
+        <div class="flex flex-wrap gap-2">
+          <button onclick="addDimensionRow()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-semibold">
+            + Add Dimension
+          </button>
+          <button onclick="submitAndGenerateDrawing()" id="submitCadBtn" class="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-bold text-xs transition disabled:opacity-50">
+            ⚡ Submit &amp; Generate 3rd-Angle Drawing
+          </button>
+        </div>
+
+        <!-- Compact Engineering Audit Notes -->
+        <details class="bg-slate-950/60 rounded-xl border border-slate-800">
+          <summary class="px-3 py-2 text-xs font-mono text-sky-300 cursor-pointer flex items-center justify-between">
+            <span>AI Engineering Notes &amp; Audit Log</span>
+            <button type="button" onclick="event.stopPropagation(); copyAudit();" class="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300">Copy</button>
+          </summary>
+          <pre id="auditOutput" class="text-xs font-mono text-slate-300 whitespace-pre-wrap p-3 pt-1 max-h-48 overflow-y-auto">Scan an object or paper drawing, enter the Object Name, fill the operator dimensions, and tap Submit.</pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- Right Column: Step 3 (3rd-Angle CAD Sheet + JPG / PDF / Excel Export) -->
+    <section class="lg:col-span-7 flex flex-col bg-[#0F213C]/90 border border-sky-800/60 rounded-2xl p-4 shadow-xl">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-sky-300">3. Third-Angle Orthographic CAD Sheet</h2>
+          <p id="statusLine" class="text-xs text-slate-400">ISO/ASME 3rd-Angle Projection • Scale 1:1 • All Dimensions in mm</p>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button onclick="exportDrawing('jpg')" class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 active:scale-[0.98] text-slate-950 font-bold text-xs">Export JPG</button>
+          <button onclick="exportDrawing('pdf')" class="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 active:scale-[0.98] text-white font-bold text-xs">Export PDF</button>
+          <button onclick="exportDrawing('excel')" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-bold text-xs">Export Excel</button>
+          <button onclick="openZoomModal()" id="zoomBtn" class="hidden px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs border border-slate-600">🔍</button>
+        </div>
+      </div>
+
+      <div class="flex-1 bg-slate-950/80 rounded-xl border border-slate-800 p-3 flex items-center justify-center overflow-auto min-h-[380px]">
+        <img id="cadImage" onclick="openZoomModal()" alt="3rd-Angle Orthographic CAD Drawing" class="cad-paper max-w-full max-h-[560px] rounded hidden cursor-zoom-in" />
+        <div id="cadPlaceholder" class="text-center max-w-md p-6">
+          <img src="./icon-192.png" alt="GearCAD" class="w-16 h-16 mx-auto mb-3 rounded-2xl border border-sky-400/40" />
+          <h3 class="text-sm font-bold text-white">Operator Scan-to-CAD Ready</h3>
+          <p class="text-xs text-slate-400 mt-1">1) Scan object or paper drawing &rarr; 2) Enter Object Name &amp; measured dimensions &rarr; 3) Tap <span class="text-emerald-300 font-semibold">Submit</span> to export <span class="text-sky-300 font-semibold">JPG, PDF, or Excel</span>.</p>
+        </div>
+      </div>
+
+      <!-- Recheck & Correct Bar -->
+      <div class="mt-3 flex gap-2">
+        <input id="fixInput" type="text" placeholder="Optional refinement (e.g., 'Add 45° chamfer on right shaft end')" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400" />
+        <button onclick="submitAndGenerateDrawing(true)" class="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-slate-950 font-bold text-xs shrink-0">Recheck &amp; Fix</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Fullscreen Zoom Modal -->
+  <div id="zoomModal" class="hidden fixed inset-0 bg-black/95 z-50 flex flex-col">
+    <div class="flex items-center justify-between p-3 bg-slate-950 border-b border-slate-800" style="padding-top: calc(var(--safe-top) + 10px);">
+      <span class="text-xs font-mono text-sky-300">CAD Blueprint Inspector</span>
+      <div class="flex items-center gap-2">
+        <button onclick="adjustZoom(-0.25)" class="px-3 py-1 rounded bg-slate-800 text-white text-xs font-bold">−</button>
+        <button onclick="resetZoom()" class="px-2.5 py-1 rounded bg-slate-800 text-sky-300 text-xs font-mono" id="zoomLabel">100%</button>
+        <button onclick="adjustZoom(0.25)" class="px-3 py-1 rounded bg-slate-800 text-white text-xs font-bold">+</button>
+        <button onclick="exportDrawing('jpg')" class="px-3 py-1 rounded bg-sky-500 text-slate-950 text-xs font-bold">JPG</button>
+        <button onclick="exportDrawing('pdf')" class="px-3 py-1 rounded bg-rose-500 text-white text-xs font-bold">PDF</button>
+        <button onclick="closeModal('zoomModal')" class="px-3 py-1 rounded bg-slate-800 text-rose-300 border border-rose-500/40 text-xs font-bold">✕</button>
+      </div>
+    </div>
+    <div class="flex-1 overflow-auto flex items-center justify-center p-4">
+      <img id="zoomImg" class="bg-white rounded shadow-2xl origin-center transition-transform duration-150" style="max-width: none; width: 100%;" />
+    </div>
+  </div>
+
+  <!-- OTA Update Modal -->
+  <div id="otaModal" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-[#0F213C] border border-sky-600/60 rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-base text-white">OTA App &amp; Android APK Updater</h3>
+        <button onclick="closeModal('otaModal')" class="text-slate-400 hover:text-white text-sm">✕</button>
+      </div>
+      <div class="grid grid-cols-2 gap-3 text-xs bg-slate-950/70 p-3 rounded-xl border border-slate-800">
+        <div>
+          <div class="text-slate-400">Installed Version</div>
+          <div class="font-mono font-bold text-white mt-0.5">v1.2.8 (Build 110)</div>
+        </div>
+        <div>
+          <div class="text-slate-400">Remote GitHub OTA</div>
+          <div id="remoteVerText" class="font-mono font-bold text-emerald-400 mt-0.5">Checking...</div>
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-300 mb-1">GitHub Repo (owner/repo) or version.json URL</label>
+        <input id="otaRepoInput" type="text" placeholder="Ghostfreak013/Part-Drawings" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-300 mb-1">GitHub Token (Optional — only needed if repo is Private)</label>
+        <input id="otaTokenInput" type="password" placeholder="ghp_... (leave blank for public repo)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white" />
+      </div>
+      <div id="otaNotes" class="text-xs text-slate-300 bg-slate-950/60 p-3 rounded-lg border border-slate-800">
+        Configure your GitHub repository above so GearCAD Studio checks GitHub Releases automatically on every startup.
+      </div>
+      <div class="flex flex-wrap gap-2 justify-end">
+        <button onclick="checkOtaUpdates()" class="px-3 py-2 rounded-lg bg-sky-500 text-slate-950 font-bold text-xs">Check OTA Now</button>
+        <button id="apkDownloadBtn" onclick="openApkDownload()" class="hidden px-3 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs">Download &amp; Install APK</button>
+        <button onclick="reloadServiceWorker()" class="px-3 py-2 rounded-lg bg-slate-800 text-slate-200 border border-slate-600 text-xs">Hot-Reload Cache</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- API Key, Gemini Pro Model & Title Block Modal -->
+  <div id="keyModal" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-[#0F213C] border border-sky-600/60 rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="font-bold text-base text-white">Gemini Pro Engine &amp; Title Block</h3>
+        <button onclick="closeModal('keyModal')" class="text-slate-400 hover:text-white text-sm">✕</button>
+      </div>
+      <div>
+        <label class="block text-xs text-slate-300 mb-1">Gemini API Key (Google AI Studio — Stored Locally)</label>
+        <input id="apiKeyInput" type="password" placeholder="AIzaSy..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-300 mb-1">AI Drafting Model (Select Gemini Pro for High-Accuracy CAD)</label>
+        <select id="modelSelect" onchange="toggleCustomModel()" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white">
+          <option value="gemini-2.5-pro">gemini-2.5-pro (Gemini Pro — High Accuracy CAD)</option>
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Free Tier — Fast &amp; Reliable)</option>
+          <option value="gemini-2.5-flash">gemini-2.5-flash (Balanced)</option>
+          <option value="custom">Custom Model ID...</option>
+        </select>
+        <input id="customModelInput" type="text" placeholder="e.g., gemini-2.5-pro-preview" class="hidden mt-2 w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white" />
+        <p class="text-[11px] text-slate-400 mt-1">If Gemini Pro returns a quota/404 error on your key, GearCAD automatically falls back to <span class="text-sky-300 font-mono">gemini-3.5-flash-lite</span>.</p>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-xs text-slate-300 mb-1">Company / Plant</label>
+          <input id="companyInput" type="text" value="PIONEER POLYLEATHER PVT. LTD." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-300 mb-1">Drawn By</label>
+          <input id="drawnByInput" type="text" value="PAWAN JOSHI" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="saveSettings()" class="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs">Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const INSTALLED_BUILD = 110;
+    const INSTALLED_VERSION = '1.2.8';
+    const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+
+    let sourceType = 'object'; // 'object' or 'paper'
+    let renderEngine = localStorage.getItem('gearcad_engine') || 'parametric'; // 'parametric' or 'hd'
+    let capturedViews = [];
+    let mediaStream = null;
+    let scanMode = '3view';
+    let currentFacing = 'environment';
+    let videoSweepTimer = null;
+    let latestApkUrl = '';
+    let zoomScale = 1;
+    let toastTimer = null;
+    let geometrySummary = '';
+
+    let operatorDims = [
+      { code: 'A', label: 'Outer Diameter (OD)', value: '', unit: 'mm' },
+      { code: 'B', label: 'Total Length / Width', value: '', unit: 'mm' },
+      { code: 'C', label: 'Bore / Shaft Diameter', value: '', unit: 'mm' },
+      { code: 'D', label: 'Thickness / Step Length', value: '', unit: 'mm' }
+    ];
+
+    const stepLabels = ['LEFT VIEW', 'RIGHT VIEW', 'TOP PLAN VIEW'];
+
+    function showToast(msg) {
+      const box = document.getElementById('toastBox');
+      document.getElementById('toastMsg').textContent = msg;
+      box.classList.remove('opacity-0', 'translate-y-3');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => box.classList.add('opacity-0', 'translate-y-3'), 3200);
+    }
+
+    function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+    function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+    function setRenderEngine(eng) {
+      renderEngine = eng;
+      localStorage.setItem('gearcad_engine', eng);
+      const pBtn = document.getElementById('engineParametricBtn');
+      const hBtn = document.getElementById('engineHdBtn');
+      if (eng === 'parametric') {
+        pBtn.className = 'py-1.5 rounded-lg text-[11px] font-bold bg-emerald-500 text-slate-950 transition';
+        hBtn.className = 'py-1.5 rounded-lg text-[11px] font-bold text-slate-300 hover:text-white transition';
+      } else {
+        hBtn.className = 'py-1.5 rounded-lg text-[11px] font-bold bg-amber-400 text-slate-950 transition';
+        pBtn.className = 'py-1.5 rounded-lg text-[11px] font-bold text-slate-300 hover:text-white transition';
+      }
+      showToast(eng === 'parametric' ? 'Engine: Parametric CAD (100% Free)' : 'Engine: HD AI Blueprint (Auto-fallback to Parametric)');
+    }
+
+    function setSourceType(type) {
+      sourceType = type;
+      const objBtn = document.getElementById('modeObjectBtn');
+      const papBtn = document.getElementById('modePaperBtn');
+      if (type === 'object') {
+        objBtn.className = 'py-2 rounded-lg text-xs font-bold bg-sky-500 text-slate-950 transition';
+        papBtn.className = 'py-2 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition';
+      } else {
+        papBtn.className = 'py-2 rounded-lg text-xs font-bold bg-amber-400 text-slate-950 transition';
+        objBtn.className = 'py-2 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition';
+      }
+      showToast(type === 'object' ? 'Mode: Scan Physical Object' : 'Mode: Scan Paper Drawing / Sketch');
+    }
+
+    function toggleCustomModel() {
+      const sel = document.getElementById('modelSelect').value;
+      document.getElementById('customModelInput').classList.toggle('hidden', sel !== 'custom');
+    }
+
+    function getActiveModel() {
+      const saved = localStorage.getItem('gearcad_model') || 'gemini-2.5-pro';
+      return saved;
+    }
+
+    function renderDimensions() {
+      const list = document.getElementById('dimList');
+      list.innerHTML = operatorDims.map((d, i) => `
+        <div class="grid grid-cols-12 gap-1.5 items-center bg-slate-950/70 p-2 rounded-xl border border-slate-800">
+          <input type="text" value="${d.code}" oninput="operatorDims[${i}].code=this.value"
+            class="col-span-2 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono font-bold text-amber-300 text-center" placeholder="A" />
+          <input type="text" value="${d.label.replace(/"/g, '&quot;')}" oninput="operatorDims[${i}].label=this.value"
+            class="col-span-5 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white" placeholder="Feature name" />
+          <input type="text" value="${d.value.replace(/"/g, '&quot;')}" oninput="operatorDims[${i}].value=this.value"
+            class="col-span-4 bg-slate-900 border border-sky-500/60 rounded-lg px-2 py-1.5 text-xs font-mono text-sky-300 placeholder-slate-500" placeholder="Enter mm" />
+          <button onclick="removeDimensionRow(${i})" class="col-span-1 text-rose-400 hover:text-rose-300 text-xs font-bold text-center">✕</button>
+        </div>
+      `).join('');
+    }
+
+    function addDimensionRow(code = '', label = '', value = '') {
+      const nextChar = code || String.fromCharCode(65 + (operatorDims.length % 26));
+      operatorDims.push({ code: nextChar, label: label || 'Custom Feature', value: value || '', unit: 'mm' });
+      renderDimensions();
+    }
+
+    function removeDimensionRow(idx) {
+      operatorDims.splice(idx, 1);
+      renderDimensions();
+    }
+
+    function openZoomModal() {
+      const src = document.getElementById('cadImage').src;
+      if (!src) return;
+      document.getElementById('zoomImg').src = src;
+      resetZoom();
+      openModal('zoomModal');
+    }
+
+    function adjustZoom(delta) {
+      zoomScale = Math.min(3, Math.max(0.5, zoomScale + delta));
+      document.getElementById('zoomImg').style.transform = `scale(${zoomScale})`;
+      document.getElementById('zoomLabel').textContent = `${Math.round(zoomScale * 100)}%`;
+    }
+
+    function resetZoom() {
+      zoomScale = 1;
+      document.getElementById('zoomImg').style.transform = 'scale(1)';
+      document.getElementById('zoomLabel').textContent = '100%';
+    }
+
+    function copyAudit() {
+      const text = document.getElementById('auditOutput').textContent;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast('Audit notes copied'));
+      }
+    }
+
+    function loadSettings() {
+      document.getElementById('apiKeyInput').value = localStorage.getItem('gearcad_api_key') || '';
+      document.getElementById('otaRepoInput').value = localStorage.getItem('gearcad_ota_repo') || 'Ghostfreak013/Part-Drawings';
+      document.getElementById('otaTokenInput').value = localStorage.getItem('gearcad_gh_token') || '';
+      document.getElementById('companyInput').value = localStorage.getItem('gearcad_company') || 'PIONEER POLYLEATHER PVT. LTD.';
+      document.getElementById('drawnByInput').value = localStorage.getItem('gearcad_drawn_by') || 'PAWAN JOSHI';
+
+      const savedModel = localStorage.getItem('gearcad_model') || 'gemini-2.5-pro';
+      const sel = document.getElementById('modelSelect');
+      const known = ['gemini-2.5-pro', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+      if (known.includes(savedModel)) {
+        sel.value = savedModel;
+      } else {
+        sel.value = 'custom';
+        document.getElementById('customModelInput').value = savedModel;
+      }
+      toggleCustomModel();
+      updateModelBadge();
+    }
+
+    function updateModelBadge() {
+      const m = getActiveModel();
+      document.getElementById('modelBadgeBtn').textContent = m.includes('pro') ? '✨ Gemini Pro' : '⚡ ' + m.replace('gemini-', '');
+    }
+
+    function saveSettings() {
+      localStorage.setItem('gearcad_api_key', document.getElementById('apiKeyInput').value.trim());
+      localStorage.setItem('gearcad_ota_repo', document.getElementById('otaRepoInput').value.trim());
+      localStorage.setItem('gearcad_company', document.getElementById('companyInput').value.trim());
+      localStorage.setItem('gearcad_drawn_by', document.getElementById('drawnByInput').value.trim());
+      const sel = document.getElementById('modelSelect').value;
+      const modelVal = sel === 'custom' ? (document.getElementById('customModelInput').value.trim() || FALLBACK_MODEL) : sel;
+      localStorage.setItem('gearcad_model', modelVal);
+      updateModelBadge();
+      closeModal('keyModal');
+      showToast(`Saved! Active model: ${modelVal}`);
+    }
+
+    async function checkOtaUpdates() {
+      const repo = (document.getElementById('otaRepoInput').value || localStorage.getItem('gearcad_ota_repo') || 'Ghostfreak013/Part-Drawings').trim();
+      const remoteEl = document.getElementById('remoteVerText');
+      const notesEl = document.getElementById('otaNotes');
+      const dlBtn = document.getElementById('apkDownloadBtn');
+      if (!repo) { remoteEl.textContent = 'Not Configured'; return; }
+      const token = (document.getElementById('otaTokenInput')?.value || localStorage.getItem('gearcad_gh_token') || '').trim();
+      localStorage.setItem('gearcad_ota_repo', repo);
+      if (token) localStorage.setItem('gearcad_gh_token', token);
+      remoteEl.textContent = 'Checking...';
+      try {
+        const url = repo.startsWith('http') ? repo : `https://api.github.com/repos/${repo}/releases/latest`;
+        const headers = { 'Accept': 'application/vnd.github+json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const res = await fetch(url, { headers });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const tag = data.tag_name || data.version || `v${INSTALLED_VERSION}`;
+        const apkAsset = (data.assets || []).find(a => a.name && a.name.includes('latest.apk')) ||
+                         (data.assets || []).find(a => a.name && a.name.endsWith('.apk'));
+        remoteEl.textContent = tag;
+        notesEl.textContent = data.body || data.releaseNotes || 'Latest signed OTA release fetched from GitHub.';
+        if (apkAsset || data.apkUrl) {
+          latestApkUrl = apkAsset ? apkAsset.browser_download_url : data.apkUrl;
+          dlBtn.classList.remove('hidden');
+        }
+      } catch (e) {
+        remoteEl.textContent = 'Offline / Repo Private';
+      }
+    }
+
+    function openApkDownload() {
+      if (!latestApkUrl) return;
+      showToast('Opening APK download in browser...');
+      window.open(latestApkUrl, '_system') || (window.location.href = latestApkUrl);
+    }
+
+    async function reloadServiceWorker() {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      location.reload(true);
+    }
+
+    function clearViews() {
+      capturedViews = [];
+      geometrySummary = '';
+      renderThumbs();
+      document.getElementById('camStatusBanner').classList.add('hidden');
+      showToast('Cleared captured views');
+    }
+
+    function triggerNativeCamera() {
+      if (scanMode === 'video') document.getElementById('nativeVideoInput').click();
+      else document.getElementById('nativePhotoInput').click();
+    }
+
+    async function startCamera(mode) {
+      scanMode = mode;
+      stopCamera();
+      document.getElementById('camStatusBanner').classList.add('hidden');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        fallbackToNativeCamera('Opening native phone camera...');
+        return;
+      }
+      document.getElementById('cameraBox').classList.remove('hidden');
+      const nextStep = Math.min(capturedViews.length, 2);
+      document.getElementById('camGuideLabel').textContent = sourceType === 'paper'
+        ? 'ALIGN PAPER DRAWING FLAT'
+        : (mode === 'video' ? 'ORBIT OBJECT FOR 8 SECONDS...' : `ALIGN STEP ${nextStep + 1}: ${stepLabels[nextStep]}`);
+
+      try {
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: currentFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+          });
+        } catch (e) {
+          mediaStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+        const vid = document.getElementById('camVideo');
+        vid.srcObject = mediaStream;
+        await vid.play();
+
+        if (mode === 'video') {
+          capturedViews = [];
+          renderThumbs();
+          let count = 0;
+          videoSweepTimer = setInterval(() => {
+            captureFrame(true);
+            count++;
+            if (count >= 4) {
+              clearInterval(videoSweepTimer);
+              videoSweepTimer = null;
+              stopCamera();
+              analyzeForOperatorDimensions();
+            }
+          }, 1800);
+        }
+      } catch (err) {
+        stopCamera();
+        fallbackToNativeCamera(`Live camera blocked (${err.name || 'Permission'}). Opening phone camera.`);
+      }
+    }
+
+    function fallbackToNativeCamera(reason) {
+      document.getElementById('camStatusText').textContent = reason;
+      document.getElementById('camStatusBanner').classList.remove('hidden');
+      triggerNativeCamera();
+    }
+
+    async function switchCamera() {
+      currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
+      await startCamera(scanMode);
+    }
+
+    function stopCamera() {
+      if (videoSweepTimer) { clearInterval(videoSweepTimer); videoSweepTimer = null; }
+      if (mediaStream) { mediaStream.getTracks().forEach(t => t.stop()); mediaStream = null; }
+      document.getElementById('cameraBox').classList.add('hidden');
+    }
+
+    function captureFrame(fromVideoSweep = false) {
+      const vid = document.getElementById('camVideo');
+      if (!vid.videoWidth) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = vid.videoWidth;
+      canvas.height = vid.videoHeight;
+      canvas.getContext('2d').drawImage(vid, 0, 0);
+      const label = sourceType === 'paper' ? `PAPER SKETCH ${capturedViews.length + 1}` : (stepLabels[capturedViews.length] || `ORBIT ${capturedViews.length + 1}`);
+      capturedViews.push({ label, dataUrl: canvas.toDataURL('image/jpeg', 0.9) });
+      renderThumbs();
+      if (!fromVideoSweep) {
+        if (sourceType === 'paper' || capturedViews.length >= 3) {
+          stopCamera();
+          analyzeForOperatorDimensions();
+        } else {
+          document.getElementById('camGuideLabel').textContent = `ALIGN STEP ${capturedViews.length + 1}: ${stepLabels[capturedViews.length]}`;
+        }
+      }
+    }
+
+    function handleNativePhoto(files) {
+      if (!files || !files.length) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const label = sourceType === 'paper' ? `PAPER SKETCH ${capturedViews.length + 1}` : (stepLabels[capturedViews.length] || `VIEW ${capturedViews.length + 1}`);
+        capturedViews.push({ label, dataUrl: e.target.result });
+        renderThumbs();
+        document.getElementById('nativePhotoInput').value = '';
+        if (sourceType === 'paper' || capturedViews.length >= 3) {
+          analyzeForOperatorDimensions();
+        } else {
+          document.getElementById('camStatusText').textContent = `Captured ${label}. Capture next view or tap Detect Geometry.`;
+          document.getElementById('camStatusBanner').classList.remove('hidden');
+        }
+      };
+      reader.readAsDataURL(files[0]);
+    }
+
+    async function extractVideoKeyframes(videoFile) {
+      return new Promise((resolve) => {
+        const url = URL.createObjectURL(videoFile);
+        const video = document.createElement('video');
+        video.muted = true;
+        video.playsInline = true;
+        video.src = url;
+        video.onloadedmetadata = async () => {
+          const dur = Math.max(video.duration || 4, 1);
+          const ratios = [0.15, 0.45, 0.75, 0.92];
+          const labels = ['LEFT (VIDEO)', 'FRONT (VIDEO)', 'TOP (VIDEO)', 'RIGHT (VIDEO)'];
+          const frames = [];
+          const canvas = document.createElement('canvas');
+          for (let i = 0; i < ratios.length; i++) {
+            await new Promise((r) => { video.onseeked = r; video.currentTime = Math.min(dur * ratios[i], dur - 0.1); });
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+            frames.push({ label: labels[i], dataUrl: canvas.toDataURL('image/jpeg', 0.88) });
+          }
+          URL.revokeObjectURL(url);
+          resolve(frames);
+        };
+        video.onerror = () => { URL.revokeObjectURL(url); resolve([]); };
+      });
+    }
+
+    async function handleFiles(files) {
+      if (!files || !files.length) return;
+      const fileArr = Array.from(files);
+      const videoFile = fileArr.find(f => f.type.startsWith('video/'));
+      if (videoFile) {
+        document.getElementById('auditBadge').textContent = 'EXTRACTING...';
+        capturedViews = await extractVideoKeyframes(videoFile);
+        renderThumbs();
+        if (capturedViews.length) analyzeForOperatorDimensions();
+        return;
+      }
+      capturedViews = [];
+      const imgs = fileArr.filter(f => f.type.startsWith('image/')).slice(0, 4);
+      let loaded = 0;
+      imgs.forEach((file, idx) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const label = sourceType === 'paper' ? `PAPER ${idx + 1}` : (stepLabels[idx] || file.name);
+          capturedViews.push({ label, dataUrl: e.target.result });
+          loaded++;
+          renderThumbs();
+          if (loaded === imgs.length) analyzeForOperatorDimensions();
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function renderThumbs() {
+      document.getElementById('viewCounter').textContent = `${capturedViews.length} / ${sourceType === 'paper' ? 1 : 3} Views`;
+      document.getElementById('thumbStrip').innerHTML = capturedViews.map(v => `
+        <div class="relative rounded-lg overflow-hidden border border-sky-500/50 bg-slate-950">
+          <img src="${v.dataUrl}" class="w-full h-16 object-cover" />
+          <span class="absolute bottom-0 inset-x-0 bg-black/75 text-[10px] font-mono text-center text-sky-300 py-0.5 truncate px-1">${v.label}</span>
+        </div>
+      `).join('');
+    }
+
+    // Unified Gemini API caller with automatic Pro -> Free-Tier fallback
+    async function callGeminiWithFallback(parts, apiKey) {
+      const preferred = getActiveModel();
+      const modelsToTry = preferred === FALLBACK_MODEL ? [preferred] : [preferred, FALLBACK_MODEL];
+      let lastErr = null;
+
+      for (let i = 0; i < modelsToTry.length; i++) {
+        const model = modelsToTry[i];
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts }] })
+        });
+        const data = await res.json();
+        if (res.ok && !data?.error) {
+          return { data, usedModel: model };
+        }
+        lastErr = data?.error?.message || `HTTP ${res.status}`;
+        if (i === 0 && modelsToTry.length > 1) {
+          showToast(`${model} unavailable — switching to ${FALLBACK_MODEL}`);
+        }
+      }
+      throw new Error(lastErr || 'Gemini API request failed');
+    }
+
+    // STAGE 1: Detect object geometry & populate BLANK operator dimension fields
+    async function analyzeForOperatorDimensions() {
+      const apiKey = localStorage.getItem('gearcad_api_key');
+      if (!apiKey) { openModal('keyModal'); showToast('Enter your Gemini API key first'); return; }
+      if (!capturedViews.length) { showToast('Scan or upload an image first'); return; }
+
+      const detectBtn = document.getElementById('detectBtn');
+      const badgeEl = document.getElementById('auditBadge');
+      const auditEl = document.getElementById('auditOutput');
+      detectBtn.disabled = true;
+      badgeEl.textContent = 'SCANNING...';
+      auditEl.textContent = 'Analyzing geometry and preparing operator dimension slots...';
+
+      const prompt = `You are a mechanical CAD engineer. Inspect the provided ${sourceType === 'paper' ? 'paper engineering drawing / hand sketch' : 'physical mechanical part photos'}.
+Return ONLY valid JSON (no markdown fences) with this exact structure:
+{
+  "suggestedName": "Short mechanical part name",
+  "geometrySummary": "Concise 2-3 sentence description of the part shape, symmetry, holes, grooves, keyways, or gear teeth.",
+  "dimensions": [
+    { "code": "A", "label": "Outer Diameter (OD)", "detectedValue": "" },
+    { "code": "B", "label": "Total Length", "detectedValue": "" }
+  ]
+}
+Rules:
+- List 4 to 8 key measurable dimensions needed to manufacture this part.
+- Leave "detectedValue" as "" (empty string) for physical objects so the app operator can measure and enter exact mm values.
+- If it is a paper drawing with clearly written numbers, you may put the read number in "detectedValue" (or "" if unclear) so the operator can verify or edit it.`;
+
+      const parts = [{ text: prompt }];
+      capturedViews.forEach(v => {
+        parts.push({
+          inline_data: {
+            mime_type: v.dataUrl.split(';')[0].split(':')[1],
+            data: v.dataUrl.split(',')[1]
+          }
+        });
+      });
+
+      try {
+        const { data, usedModel } = await callGeminiWithFallback(parts, apiKey);
+        const raw = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+        const jsonMatch = raw.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          const parsed = JSON.parse(jsonMatch[0]);
+          const nameInput = document.getElementById('objectNameInput');
+          if (!nameInput.value.trim() && parsed.suggestedName) {
+            nameInput.value = parsed.suggestedName;
+          }
+          geometrySummary = parsed.geometrySummary || 'Mechanical component';
+          if (Array.isArray(parsed.dimensions) && parsed.dimensions.length) {
+            operatorDims = parsed.dimensions.map((d, idx) => ({
+              code: d.code || String.fromCharCode(65 + idx),
+              label: d.label || `Dimension ${idx + 1}`,
+              value: d.detectedValue !== undefined && d.detectedValue !== null ? String(d.detectedValue) : '',
+              unit: 'mm'
+            }));
+            renderDimensions();
+          }
+          auditEl.textContent = `Model: ${usedModel}\nSource: ${sourceType.toUpperCase()}\nPart: ${nameInput.value || parsed.suggestedName}\nGeometry: ${geometrySummary}\n\nOperator Action: Fill in the measured mm values in Section 2 and tap "Submit & Generate 3rd-Angle Drawing".`;
+          badgeEl.textContent = 'FILL DIMS';
+          showToast('Dimensions ready! Fill values & tap Submit');
+        } else {
+          auditEl.textContent = raw || 'Could not parse geometry JSON. You can still edit dimensions manually and tap Submit.';
+          badgeEl.textContent = 'MANUAL ENTRY';
+        }
+      } catch (err) {
+        badgeEl.textContent = 'API ERROR';
+        auditEl.textContent = 'Error: ' + err.message;
+        showToast('API Error — check key/model');
+      } finally {
+        detectBtn.disabled = false;
+      }
+    }
+
+    // STAGE 2: Operator submits filled dimensions -> HD AI Blueprint OR Precision Parametric CAD Engine
+    async function submitAndGenerateDrawing(isCorrection = false) {
+      const apiKey = localStorage.getItem('gearcad_api_key');
+      if (!apiKey) { openModal('keyModal'); showToast('Enter your Gemini API key first'); return; }
+
+      const objectName = document.getElementById('objectNameInput').value.trim() || 'MECHANICAL PART';
+      const drawingNo = document.getElementById('drawingNoInput').value.trim() || 'DWG-2026-01';
+      const company = localStorage.getItem('gearcad_company') || 'PIONEER POLYLEATHER PVT. LTD.';
+      const drawnBy = localStorage.getItem('gearcad_drawn_by') || 'PAWAN JOSHI';
+      const fixText = document.getElementById('fixInput').value.trim();
+
+      const dimLines = operatorDims.map(d =>
+        `- ${d.code}: ${d.label} = ${d.value.trim() ? d.value.trim() + ' mm' : 'not specified'}`
+      ).join('\n');
+
+      const submitBtn = document.getElementById('submitCadBtn');
+      const badgeEl = document.getElementById('auditBadge');
+      const auditEl = document.getElementById('auditOutput');
+      submitBtn.disabled = true;
+      badgeEl.textContent = 'DRAFTING CAD...';
+
+      try {
+        // MODE A: HD AI Blueprint Image Generation (Same quality as Gemini image generation; requires paid API key)
+        if (renderEngine === 'hd') {
+          showToast('Requesting HD AI Blueprint...');
+          const imgParts = [{
+            text: `Generate a crisp, clean, publication-grade 2D mechanical engineering blueprint drawing in THIRD-ANGLE ORTHOGRAPHIC PROJECTION on a pure white sheet with engineering zone borders (1-6, A-D), crisp black object lines, red dash-dot centerlines, dashed hidden lines, blue/black dimension lines with arrows, aligned Top View, Front View, Left/Right End Views, and a small 3D Isometric View in the top-right corner.
+Part Name: ${objectName}
+Drawing No.: ${drawingNo}
+Company: ${company}
+Drawn By: ${drawnBy}
+Geometry: ${geometrySummary || 'Match the attached reference sketch/photo accurately.'}
+Exact Dimensions (mm):
+${dimLines}
+${isCorrection && fixText ? 'Apply Correction: ' + fixText : ''}
+Include standard Third-Angle Projection symbol, Technical Notes, and Title Block in the bottom-right.`
+          }];
+          if (capturedViews[0]) {
+            imgParts.push({
+              inline_data: {
+                mime_type: capturedViews[0].dataUrl.split(';')[0].split(':')[1],
+                data: capturedViews[0].dataUrl.split(',')[1]
+              }
+            });
+          }
+
+          const resHd = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key=${apiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: imgParts }] })
+          });
+          const dataHd = await resHd.json();
+          const imgPart = dataHd?.candidates?.[0]?.content?.parts?.find(p => p.inlineData || p.inline_data);
+          const inline = imgPart?.inlineData || imgPart?.inline_data;
+
+          if (resHd.ok && inline?.data) {
+            const rawDataUrl = `data:${inline.mimeType || inline.mime_type || 'image/png'};base64,${inline.data}`;
+            window._lastCadJpg = rawDataUrl;
+            const cadImg = document.getElementById('cadImage');
+            cadImg.src = rawDataUrl;
+            cadImg.classList.remove('hidden');
+            document.getElementById('cadPlaceholder').classList.add('hidden');
+            document.getElementById('zoomBtn').classList.remove('hidden');
+            document.getElementById('statusLine').textContent = `${objectName} • HD AI Blueprint • 3rd-Angle Projection • mm`;
+            badgeEl.textContent = 'HD CAD READY';
+            auditEl.textContent = `Engine: HD AI Blueprint (gemini-3.1-flash-image-preview)\nPart: ${objectName}\nDrawing No.: ${drawingNo}\n\n${dimLines}`;
+            showToast('HD AI Blueprint ready!');
+            return;
+          } else {
+            const errMsg = dataHd?.error?.message || `HTTP ${resHd.status}`;
+            showToast('HD quota unavailable — using Parametric CAD Engine');
+            auditEl.textContent = `[HD Mode Fallback]: ${errMsg}\nSwitching automatically to Free-Tier Parametric CAD Engine...\n`;
+          }
+        }
+
+        // MODE B: Precision Parametric CAD Engine (100% Free Tier — Structured JSON -> Exact Canvas CAD)
+        showToast('Extracting exact CAD geometry...');
+        const cadJsonPrompt = `You are a mechanical CAD geometry parser. Analyze the attached ${sourceType === 'paper' ? 'paper drawing/sketch' : 'part photo(s)'} and the operator dimensions below.
+Return ONLY valid JSON (no markdown fences) describing the exact mechanical geometry so our Parametric CAD Renderer can draw it to scale.
+
+Part Name: ${objectName}
+Geometry Summary: ${geometrySummary || 'Mechanical part'}
+Operator Dimensions:
+${dimLines}
+${isCorrection && fixText ? 'User Correction: ' + fixText : ''}
+
+JSON Schema (use exact numbers in mm):
+{
+  "partType": "shaft_gear",
+  "totalLength": 180,
+  "steps": [
+    { "length": 50, "diameter": 68, "isGear": true, "teeth": 15, "module": 4.25, "label": "Spur Gear" },
+    { "length": 30, "diameter": 42, "isGear": false },
+    { "length": 75, "diameter": 35, "isGear": false },
+    { "length": 25, "diameter": 32, "isGear": false, "keyway": { "length": 25, "width": 10, "depth": 4 } }
+  ],
+  "boreDiameter": 0,
+  "material": "EN8 / AISI 1045 STEEL",
+  "notes": [
+    "ALL DIMENSIONS IN mm UNLESS OTHERWISE SPECIFIED.",
+    "GENERAL TOLERANCES: ISO 2768-m."
+  ]
+}
+Rules:
+- Order "steps" from LEFT to RIGHT along the main axis.
+- Sum of step lengths MUST equal totalLength.
+- If the part is a stepped shaft, pinion, gear shaft, roller, or pulley/hub, use "partType": "shaft_gear" and list every cylindrical step with its exact length and diameter in mm.
+- If a step has gear teeth, set "isGear": true, "teeth": <number>, and "module": <number>.
+- If a step has a keyway, include "keyway": { "length": <mm>, "width": <mm>, "depth": <mm> } on that specific step.
+- If the part has a through-bore (like a bushing, flange, or pulley), set "boreDiameter" > 0.
+- Use ONLY numbers for length, diameter, teeth, module, keyway fields.`;
+
+        const parts = [{ text: cadJsonPrompt }];
+        if (capturedViews[0]) {
+          parts.push({
+            inline_data: {
+              mime_type: capturedViews[0].dataUrl.split(';')[0].split(':')[1],
+              data: capturedViews[0].dataUrl.split(',')[1]
+            }
+          });
+        }
+
+        const { data, usedModel } = await callGeminiWithFallback(parts, apiKey);
+        const rawText = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+        let cadModel = null;
+        if (jsonMatch) {
+          try { cadModel = JSON.parse(jsonMatch[0]); } catch (e) { cadModel = null; }
+        }
+        if (!cadModel || !Array.isArray(cadModel.steps) || !cadModel.steps.length) {
+          cadModel = buildModelFromOperatorDims(operatorDims);
+        }
+
+        const jpgDataUrl = renderParametricBlueprintJpg(cadModel, objectName, drawingNo, company, drawnBy, operatorDims);
+        window._lastCadJpg = jpgDataUrl;
+
+        const cadImg = document.getElementById('cadImage');
+        cadImg.src = jpgDataUrl;
+        cadImg.classList.remove('hidden');
+        document.getElementById('cadPlaceholder').classList.add('hidden');
+        document.getElementById('zoomBtn').classList.remove('hidden');
+        document.getElementById('statusLine').textContent = `${objectName} • Parametric CAD (${usedModel}) • 3rd-Angle • mm`;
+        badgeEl.textContent = 'CAD READY';
+        auditEl.textContent = `Engine: Parametric CAD (${usedModel})\nPart: ${objectName}\nDrawing No.: ${drawingNo}\nTotal Length: ${cadModel.totalLength} mm | Steps: ${cadModel.steps.length}\n\nOperator Dimensions:\n${dimLines}`;
+        showToast('Parametric CAD ready! Export JPG, PDF, or Excel');
+      } catch (err) {
+        badgeEl.textContent = 'ERROR';
+        auditEl.textContent = 'Error: ' + err.message;
+        showToast('Error: ' + err.message);
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    function buildModelFromOperatorDims(dims) {
+      const num = (v, def) => { const m = String(v || '').match(/[\d.]+/); return m ? parseFloat(m[0]) : def; };
+      const od = num(dims[0]?.value, 68);
+      const len = num(dims[1]?.value, 150);
+      const bore = num(dims[2]?.value, 0);
+      return {
+        partType: 'shaft_gear',
+        totalLength: len,
+        steps: [{ length: len, diameter: od, isGear: false }],
+        boreDiameter: bore < od ? bore : 0,
+        material: 'EN8 / MEDIUM CARBON STEEL',
+        notes: ['ALL DIMENSIONS IN mm.', 'GENERAL TOLERANCES: ISO 2768-m.']
+      };
+    }
+
+    // Precision HTML5 Canvas Parametric 3rd-Angle Orthographic CAD Engine
+    function renderParametricBlueprintJpg(model, partName, drawingNo, company, drawnBy, operatorDims) {
+      const W = 1600, H = 1133;
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const ctx = c.getContext('2d');
+
+      // White CAD paper
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, W, H);
+
+      // Engineering Zone Border (1-6, A-D)
+      const M = 36;
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(M, M, W - 2 * M, H - 2 * M);
+      ctx.lineWidth = 1;
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillStyle = '#000000';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const cols = ['6', '5', '4', '3', '2', '1'];
+      for (let i = 0; i < 6; i++) {
+        const x0 = M + (i * (W - 2 * M)) / 6;
+        const xm = x0 + (W - 2 * M) / 12;
+        ctx.fillText(cols[i], xm, M / 2);
+        ctx.fillText(cols[i], xm, H - M / 2);
+        if (i > 0) {
+          ctx.beginPath(); ctx.moveTo(x0, 0); ctx.lineTo(x0, M); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(x0, H - M); ctx.lineTo(x0, H); ctx.stroke();
+        }
+      }
+      const rows = ['D', 'C', 'B', 'A'];
+      for (let i = 0; i < 4; i++) {
+        const y0 = M + (i * (H - 2 * M)) / 4;
+        const ym = y0 + (H - 2 * M) / 8;
+        ctx.fillText(rows[i], M / 2, ym);
+        ctx.fillText(rows[i], W - M / 2, ym);
+        if (i > 0) {
+          ctx.beginPath(); ctx.moveTo(0, y0); ctx.lineTo(M, y0); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(W - M, y0); ctx.lineTo(W, y0); ctx.stroke();
+        }
+      }
+
+      // Helper: Draw dimension line with arrowheads
+      function drawHDim(x1, x2, y, label, extY1, extY2) {
+        ctx.save();
+        ctx.strokeStyle = '#1D4ED8';
+        ctx.fillStyle = '#1D4ED8';
+        ctx.lineWidth = 1.3;
+        // Extension lines
+        if (extY1 !== undefined) {
+          ctx.beginPath(); ctx.moveTo(x1, extY1); ctx.lineTo(x1, y + (y > extY1 ? 8 : -8)); ctx.stroke();
+        }
+        if (extY2 !== undefined) {
+          ctx.beginPath(); ctx.moveTo(x2, extY2); ctx.lineTo(x2, y + (y > extY2 ? 8 : -8)); ctx.stroke();
+        }
+        // Main line
+        ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke();
+        // Arrows
+        const dir = x2 >= x1 ? 1 : -1;
+        drawArrow(x1, y, dir, 0);
+        drawArrow(x2, y, -dir, 0);
+        // Label
+        ctx.font = 'bold 16px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(label, (x1 + x2) / 2, y - 4);
+        ctx.restore();
+      }
+
+      function drawVDim(x, y1, y2, label, extX1, extX2) {
+        ctx.save();
+        ctx.strokeStyle = '#1D4ED8';
+        ctx.fillStyle = '#1D4ED8';
+        ctx.lineWidth = 1.3;
+        if (extX1 !== undefined) {
+          ctx.beginPath(); ctx.moveTo(extX1, y1); ctx.lineTo(x + (x > extX1 ? 8 : -8), y1); ctx.stroke();
+        }
+        if (extX2 !== undefined) {
+          ctx.beginPath(); ctx.moveTo(extX2, y2); ctx.lineTo(x + (x > extX2 ? 8 : -8), y2); ctx.stroke();
+        }
+        ctx.beginPath(); ctx.moveTo(x, y1); ctx.lineTo(x, y2); ctx.stroke();
+        const dir = y2 >= y1 ? 1 : -1;
+        drawArrow(x, y1, 0, dir);
+        drawArrow(x, y2, 0, -dir);
+        ctx.translate(x - 6, (y1 + y2) / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.font = 'bold 16px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(label, 0, 0);
+        ctx.restore();
+      }
+
+      function drawArrow(x, y, dx, dy) {
+        const len = 10, wid = 4;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + dx * len - dy * wid, y + dy * len + dx * wid);
+        ctx.lineTo(x + dx * len + dy * wid, y + dy * len - dx * wid);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      function drawCenterline(x1, y1, x2, y2) {
+        ctx.save();
+        ctx.strokeStyle = '#DC2626';
+        ctx.lineWidth = 1.1;
+        ctx.setLineDash([14, 5, 3, 5]);
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        ctx.restore();
+      }
+
+      // Normalize steps
+      const steps = (model.steps || []).map(s => ({
+        length: Math.max(Number(s.length) || 20, 5),
+        diameter: Math.max(Number(s.diameter) || 30, 8),
+        isGear: Boolean(s.isGear),
+        teeth: Number(s.teeth) || 15,
+        module: Number(s.module) || 4,
+        keyway: s.keyway && (Number(s.keyway.length) > 0 || Number(s.keyway.width) > 0) ? {
+          length: Number(s.keyway.length) || 20,
+          width: Number(s.keyway.width) || 8,
+          depth: Number(s.keyway.depth) || 4
+        } : null
+      }));
+
+      const totalLen = steps.reduce((a, b) => a + b.length, 0);
+      const maxDia = Math.max(...steps.map(s => s.diameter));
+      const boreDia = Number(model.boreDiameter) || 0;
+
+      // Scale so the main shaft fits cleanly in 660px width x 220px height
+      const scale = Math.min(660 / totalLen, 210 / maxDia);
+      const startX = 430;
+      const topCenterY = 265;
+      const frontCenterY = 610;
+
+      // Helper: draw stepped profile (mode = 'top' or 'front')
+      function drawSteppedView(centerY, mode) {
+        let curX = startX;
+        steps.forEach((st, idx) => {
+          const w = st.length * scale;
+          const h = st.diameter * scale;
+          const yTop = centerY - h / 2;
+
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 2.4;
+          ctx.strokeRect(curX, yTop, w, h);
+
+          // If gear: draw horizontal tooth crest/root lines across the gear face
+          if (st.isGear) {
+            ctx.save();
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 1.2;
+            const lines = 7;
+            for (let k = 1; k < lines; k++) {
+              const ly = yTop + (h * k) / lines;
+              ctx.beginPath(); ctx.moveTo(curX, ly); ctx.lineTo(curX + w, ly); ctx.stroke();
+            }
+            ctx.restore();
+          }
+
+          // If keyway on this step
+          if (st.keyway) {
+            const kwL = Math.min(st.keyway.length * scale, w);
+            const kwX = (idx === steps.length - 1) ? (curX + w - kwL) : (curX + (w - kwL) / 2);
+            if (mode === 'top') {
+              // Top view: visible keyway slot with rounded inner end
+              const kwW = Math.min(st.keyway.width * scale, h * 0.6);
+              const r = kwW / 2;
+              ctx.save();
+              ctx.strokeStyle = '#000000';
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              ctx.moveTo(kwX + kwL, centerY - r);
+              ctx.lineTo(kwX + r, centerY - r);
+              ctx.arc(kwX + r, centerY, r, -Math.PI / 2, Math.PI / 2, true);
+              ctx.lineTo(kwX + kwL, centerY + r);
+              ctx.stroke();
+              ctx.restore();
+
+              // Keyway width & length callouts on Top View
+              drawHDim(kwX, kwX + kwL, yTop + h + 38, `${st.keyway.length} mm`, centerY + r, centerY + r);
+              ctx.save();
+              ctx.fillStyle = '#1D4ED8';
+              ctx.font = 'bold 15px sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillText(`KEYWAY: ${st.keyway.width}W x ${st.keyway.depth}D x ${st.keyway.length}L`, kwX + kwL / 2, yTop - 18);
+              ctx.restore();
+            } else {
+              // Front view: dashed hidden line for keyway depth at top edge
+              const kwD = st.keyway.depth * scale;
+              ctx.save();
+              ctx.strokeStyle = '#000000';
+              ctx.lineWidth = 1.5;
+              ctx.setLineDash([7, 4]);
+              ctx.beginPath();
+              ctx.moveTo(kwX, yTop + kwD);
+              ctx.lineTo(kwX + kwL, yTop + kwD);
+              ctx.moveTo(kwX, yTop);
+              ctx.lineTo(kwX, yTop + kwD);
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+
+          // Front view dimensions for each step
+          if (mode === 'front') {
+            const dimY = frontCenterY + (maxDia * scale) / 2 + 45;
+            drawHDim(curX, curX + w, dimY, `${st.length} mm`, yTop + h, yTop + h);
+
+            // Diameter callout
+            if (idx === 0) {
+              drawVDim(startX - 36, yTop, yTop + h, `Ø${st.diameter}`, curX, curX);
+            } else if (idx === steps.length - 1) {
+              drawVDim(curX + w + 38, yTop, yTop + h, `Ø${st.diameter}`, curX + w, curX + w);
+            } else {
+              // Internal vertical diameter arrow inside step
+              drawVDim(curX + w / 2, yTop, yTop + h, `Ø${st.diameter}`);
+            }
+          }
+
+          curX += w;
+        });
+
+        // Through-bore hidden lines if boreDia > 0
+        if (boreDia > 0 && boreDia < maxDia) {
+          const bh = boreDia * scale;
+          ctx.save();
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([8, 5]);
+          ctx.beginPath();
+          ctx.moveTo(startX, centerY - bh / 2); ctx.lineTo(startX + totalLen * scale, centerY - bh / 2);
+          ctx.moveTo(startX, centerY + bh / 2); ctx.lineTo(startX + totalLen * scale, centerY + bh / 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        drawCenterline(startX - 24, centerY, startX + totalLen * scale + 24, centerY);
+      }
+
+      // View Titles
+      ctx.font = 'bold 17px sans-serif';
+      ctx.fillStyle = '#1D4ED8';
+      ctx.textAlign = 'center';
+      ctx.fillText('TOP VIEW (PLAN)', startX + (totalLen * scale) / 2, 108);
+      ctx.fillText('FRONT VIEW (ELEVATION)', startX + (totalLen * scale) / 2, 465);
+
+      // Draw Top & Front Views
+      drawSteppedView(topCenterY, 'top');
+      drawSteppedView(frontCenterY, 'front');
+
+      // Overall Total Length dimension below Front View
+      const totalDimY = frontCenterY + (maxDia * scale) / 2 + 90;
+      drawHDim(startX, startX + totalLen * scale, totalDimY, `${totalLen} mm`, frontCenterY + (maxDia * scale) / 2 + 45, frontCenterY + (maxDia * scale) / 2 + 45);
+
+      // LEFT END VIEW (Gear Tooth Profile or Outer Circle)
+      const leftStep = steps[0];
+      const leftCx = 215, leftCy = frontCenterY;
+      const leftR = Math.min((leftStep.diameter * scale) / 2, 115);
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillStyle = '#1D4ED8';
+      ctx.fillText(leftStep.isGear ? `LEFT VIEW (${leftStep.teeth}T GEAR)` : 'LEFT END VIEW', leftCx, leftCy - leftR - 34);
+
+      if (leftStep.isGear) {
+        const z = leftStep.teeth;
+        const rTip = leftR;
+        const rPitch = leftR * (z / (z + 2));
+        const rRoot = leftR * Math.max(0.62, (z - 2.5) / (z + 2));
+
+        // Draw involute-style gear teeth polygon
+        ctx.save();
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        const stepAng = (Math.PI * 2) / z;
+        for (let i = 0; i < z; i++) {
+          const a0 = i * stepAng;
+          const a1 = a0 + stepAng * 0.22;
+          const a2 = a0 + stepAng * 0.34;
+          const a3 = a0 + stepAng * 0.62;
+          const a4 = a0 + stepAng * 0.74;
+          const pts = [
+            [leftCx + rRoot * Math.cos(a0), leftCy + rRoot * Math.sin(a0)],
+            [leftCx + rRoot * Math.cos(a1), leftCy + rRoot * Math.sin(a1)],
+            [leftCx + rTip * Math.cos(a2), leftCy + rTip * Math.sin(a2)],
+            [leftCx + rTip * Math.cos(a3), leftCy + rTip * Math.sin(a3)],
+            [leftCx + rRoot * Math.cos(a4), leftCy + rRoot * Math.sin(a4)]
+          ];
+          if (i === 0) ctx.moveTo(pts[0][0], pts[0][1]);
+          else ctx.lineTo(pts[0][0], pts[0][1]);
+          for (let p = 1; p < pts.length; p++) ctx.lineTo(pts[p][0], pts[p][1]);
+        }
+        ctx.closePath();
+        ctx.stroke();
+
+        // Pitch circle (red dash-dot)
+        ctx.strokeStyle = '#DC2626';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([10, 4, 2, 4]);
+        ctx.beginPath(); ctx.arc(leftCx, leftCy, rPitch, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+
+        // Gear spec callout below
+        ctx.fillStyle = '#000000';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.fillText(`Z=${z} TEETH | m=${leftStep.module} | Ø${leftStep.diameter}`, leftCx, leftCy + leftR + 30);
+      } else {
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.arc(leftCx, leftCy, leftR, 0, Math.PI * 2); ctx.stroke();
+        if (boreDia > 0) {
+          ctx.beginPath(); ctx.arc(leftCx, leftCy, (boreDia / leftStep.diameter) * leftR, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+      drawCenterline(leftCx - leftR - 18, leftCy, leftCx + leftR + 18, leftCy);
+      drawCenterline(leftCx, leftCy - leftR - 18, leftCx, leftCy + leftR + 18);
+
+      // RIGHT END VIEW (Shaft End + Keyway Cross-Section)
+      const rightStep = steps[steps.length - 1];
+      const rightCx = 1320, rightCy = frontCenterY;
+      const rightR = Math.min(Math.max((rightStep.diameter * scale) / 2, 46), 92);
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillStyle = '#1D4ED8';
+      ctx.fillText('RIGHT END VIEW', rightCx, rightCy - rightR - 46);
+
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 2.4;
+      if (rightStep.keyway) {
+        const kwW = (rightStep.keyway.width / rightStep.diameter) * (rightR * 2);
+        const kwD = (rightStep.keyway.depth / rightStep.diameter) * (rightR * 2);
+        const halfW = Math.min(kwW / 2, rightR * 0.6);
+        const ang = Math.asin(halfW / rightR);
+        const ySlotTop = rightCy - Math.sqrt(rightR * rightR - halfW * halfW);
+        const ySlotBot = rightCy - rightR + kwD;
+
+        ctx.beginPath();
+        ctx.arc(rightCx, rightCy, rightR, -Math.PI / 2 + ang, Math.PI * 1.5 - ang);
+        ctx.lineTo(rightCx - halfW, ySlotBot);
+        ctx.lineTo(rightCx + halfW, ySlotBot);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Keyway width & depth dimensions
+        drawHDim(rightCx - halfW, rightCx + halfW, rightCy - rightR - 22, `${rightStep.keyway.width}`, ySlotTop, ySlotTop);
+        drawVDim(rightCx + rightR + 30, rightCy - rightR, ySlotBot, `${rightStep.keyway.depth} mm`, rightCx + halfW, rightCx + halfW);
+      } else {
+        ctx.beginPath(); ctx.arc(rightCx, rightCy, rightR, 0, Math.PI * 2); ctx.stroke();
+      }
+      drawCenterline(rightCx - rightR - 16, rightCy, rightCx + rightR + 16, rightCy);
+      drawCenterline(rightCx, rightCy - rightR - 16, rightCx, rightCy + rightR + 16);
+      ctx.fillStyle = '#000000';
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillText(`Ø${rightStep.diameter} mm`, rightCx, rightCy + rightR + 28);
+
+      // OPERATOR DIMENSION SUMMARY BOX (Top-Right)
+      const boxX = 1175, boxY = 75, boxW = 365, boxH = 290;
+      ctx.strokeStyle = '#1D4ED8';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(boxX, boxY, boxW, boxH);
+      ctx.fillStyle = '#1D4ED8';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('OPERATOR DIMENSIONS (mm)', boxX + 14, boxY + 26);
+      ctx.beginPath(); ctx.moveTo(boxX, boxY + 40); ctx.lineTo(boxX + boxW, boxY + 40); ctx.stroke();
+      ctx.fillStyle = '#000000';
+      ctx.font = '15px monospace';
+      let dy = boxY + 66;
+      operatorDims.slice(0, 8).forEach(d => {
+        const val = d.value && d.value.trim() ? `${d.value.trim()} mm` : '—';
+        ctx.fillText(`${d.code}: ${d.label.slice(0, 18).padEnd(18, ' ')} ${val}`, boxX + 12, dy);
+        dy += 27;
+      });
+
+      // TECHNICAL NOTES (Bottom-Left of Title Block)
+      const tbY = 895, tbH = H - M - tbY;
+      const notesX = 420, notesW = 440;
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(notesX, tbY, notesW, tbH);
+      ctx.font = 'bold 15px sans-serif';
+      ctx.fillStyle = '#000000';
+      ctx.fillText('TECHNICAL NOTES:', notesX + 12, tbY + 22);
+      ctx.font = '13px sans-serif';
+      const notes = (model.notes && model.notes.length ? model.notes : [
+        '1. ALL DIMENSIONS IN mm UNLESS OTHERWISE SPECIFIED.',
+        '2. GENERAL TOLERANCES: ISO 2768-m.',
+        '3. DEBURR & BREAK ALL SHARP EDGES 0.5 x 45°.'
+      ]).slice(0, 5);
+      notes.forEach((n, idx) => {
+        ctx.fillText(String(n).slice(0, 58), notesX + 12, tbY + 46 + idx * 24);
+      });
+
+      // STANDARD ISO/ASME TITLE BLOCK (Bottom-Right)
+      const tbX = notesX + notesW;
+      const tbW = (W - M) - tbX;
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(tbX, tbY, tbW, tbH);
+      ctx.lineWidth = 1.4;
+      // Horizontal dividers
+      ctx.beginPath(); ctx.moveTo(tbX, tbY + 70); ctx.lineTo(tbX + tbW, tbY + 70); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(tbX, tbY + 135); ctx.lineTo(tbX + tbW, tbY + 135); ctx.stroke();
+      // Vertical divider
+      const midTb = tbX + tbW * 0.56;
+      ctx.beginPath(); ctx.moveTo(midTb, tbY); ctx.lineTo(midTb, tbY + tbH); ctx.stroke();
+
+      ctx.fillStyle = '#000000';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText('TITLE / PART NAME:', tbX + 10, tbY + 18);
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillText(partName.toUpperCase().slice(0, 28), tbX + 10, tbY + 46);
+
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText('DRAWING NO.:', midTb + 10, tbY + 18);
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText(drawingNo.slice(0, 20), midTb + 10, tbY + 46);
+
+      ctx.font = '14px sans-serif';
+      ctx.fillText(`DRAWN BY: ${drawnBy}`, tbX + 10, tbY + 95);
+      ctx.fillText(`DATE: ${new Date().toISOString().slice(0, 10)}`, tbX + 10, tbY + 120);
+
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(company.slice(0, 30), midTb + 10, tbY + 95);
+      ctx.font = '13px sans-serif';
+      ctx.fillText(`MATERIAL: ${(model.material || 'EN8 STEEL').slice(0, 24)}`, midTb + 10, tbY + 120);
+
+      // Third-Angle Projection Symbol (Concentric circles on LEFT, trapezoid on RIGHT)
+      const symY = tbY + 168;
+      const scx = tbX + 195;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(scx, symY, 15, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(scx, symY, 8, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(scx + 26, symY - 8);
+      ctx.lineTo(scx + 58, symY - 15);
+      ctx.lineTo(scx + 58, symY + 15);
+      ctx.lineTo(scx + 26, symY + 8);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillText('SCALE: 1:1', tbX + 10, tbY + 162);
+      ctx.fillText('3RD ANGLE', tbX + 10, tbY + 184);
+      ctx.fillStyle = '#1D4ED8';
+      ctx.fillText('ALL DIMENSIONS IN mm', midTb + 10, tbY + 172);
+
+      return c.toDataURL('image/jpeg', 0.95);
+    }
+
+    function base64ToBlob(base64, mimeType) {
+      const bin = atob(base64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: mimeType });
+    }
+
+    async function deliverFile(fileName, mimeType, base64Data) {
+      const blob = base64ToBlob(base64Data, mimeType);
+
+      // 1) Native Capacitor Filesystem + Android Share Sheet
+      const cap = window.Capacitor;
+      if (cap && cap.Plugins && cap.Plugins.Filesystem) {
+        try {
+          const saved = await cap.Plugins.Filesystem.writeFile({
+            path: fileName,
+            data: base64Data,
+            directory: 'DOCUMENTS'
+          });
+          showToast(`Saved to Documents/${fileName}`);
+          if (cap.Plugins.Share) {
+            await cap.Plugins.Share.share({
+              title: fileName,
+              text: 'GearCAD Studio Export',
+              url: saved.uri,
+              dialogTitle: 'Save or Share File'
+            });
+          }
+          return;
+        } catch (fsErr) {
+          console.warn('Capacitor Filesystem fallback:', fsErr);
+        }
+      }
+
+      // 2) Android Web Share API
+      try {
+        const file = new File([blob], fileName, { type: mimeType });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: fileName });
+          showToast(`Shared ${fileName}`);
+          return;
+        }
+      } catch (shareErr) {
+        if (shareErr.name === 'AbortError') return;
+      }
+
+      // 3) Standard Browser Download
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      showToast(`Exported ${fileName}`);
+    }
+
+    async function exportDrawing(format) {
+      const safeName = (document.getElementById('objectNameInput').value.trim() || 'GearCAD-Part').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const drawingNo = document.getElementById('drawingNoInput').value.trim() || 'DWG-001';
+      const company = localStorage.getItem('gearcad_company') || 'PIONEER POLYLEATHER PVT. LTD.';
+      const drawnBy = localStorage.getItem('gearcad_drawn_by') || 'PAWAN JOSHI';
+      const dateStr = new Date().toISOString().slice(0, 10);
+
+      if (format === 'jpg') {
+        const jpgUrl = window._lastCadJpg || document.getElementById('cadImage').src;
+        if (!jpgUrl || !jpgUrl.startsWith('data:')) { showToast('Generate a CAD drawing first'); return; }
+        const b64 = jpgUrl.split(',')[1];
+        await deliverFile(`${safeName}_3rdAngle_${dateStr}.jpg`, 'image/jpeg', b64);
+        return;
+      }
+
+      if (format === 'pdf') {
+        const jpgUrl = window._lastCadJpg || document.getElementById('cadImage').src;
+        if (!jpgUrl || !jpgUrl.startsWith('data:')) { showToast('Generate a CAD drawing first'); return; }
+        if (!window.jspdf || !window.jspdf.jsPDF) { showToast('PDF library still loading — try again'); return; }
+
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+        // Page 1: Full CAD Blueprint
+        doc.addImage(jpgUrl, 'JPEG', 8, 8, 281, 194);
+        // Page 2: Operator Dimension & Specification Sheet
+        doc.addPage('a4', 'portrait');
+        doc.setFontSize(14);
+        doc.text(`Engineering Dimension Sheet — ${safeName.replace(/_/g, ' ')}`, 14, 18);
+        doc.setFontSize(10);
+        doc.text(`Drawing No.: ${drawingNo}   |   Date: ${dateStr}`, 14, 26);
+        doc.text(`Company: ${company}   |   Drawn By: ${drawnBy}`, 14, 32);
+        doc.line(14, 36, 196, 36);
+
+        let y = 45;
+        doc.setFont(undefined, 'bold');
+        doc.text('Code', 14, y);
+        doc.text('Feature / Description', 34, y);
+        doc.text('Operator Value (mm)', 140, y);
+        doc.setFont(undefined, 'normal');
+        y += 7;
+        operatorDims.forEach((d) => {
+          doc.text(String(d.code || '-'), 14, y);
+          doc.text(String(d.label || '-'), 34, y);
+          doc.text(d.value.trim() ? `${d.value.trim()} mm` : 'Pending', 140, y);
+          y += 7;
+          if (y > 275) { doc.addPage(); y = 20; }
+        });
+
+        const pdfDataUri = doc.output('datauristring');
+        const b64 = pdfDataUri.split(',')[1];
+        await deliverFile(`${safeName}_CAD_${dateStr}.pdf`, 'application/pdf', b64);
+        return;
+      }
+
+      if (format === 'excel') {
+        const rows = [
+          ['GearCAD Studio — Part Dimension Specification'],
+          ['Part Name', document.getElementById('objectNameInput').value.trim() || 'Mechanical Part'],
+          ['Drawing No.', drawingNo],
+          ['Scan Mode', sourceType === 'paper' ? 'Paper Drawing' : 'Physical Object'],
+          ['Company', company],
+          ['Drawn By', drawnBy],
+          ['Date', dateStr],
+          [],
+          ['Callout Code', 'Feature / Dimension Name', 'Operator Value', 'Unit']
+        ];
+        operatorDims.forEach(d => rows.push([d.code, d.label, d.value.trim() || '', d.unit || 'mm']));
+
+        if (window.XLSX) {
+          const wb = XLSX.utils.book_new();
+          const ws = XLSX.utils.aoa_to_sheet(rows);
+          ws['!cols'] = [{ wch: 14 }, { wch: 34 }, { wch: 18 }, { wch: 10 }];
+          XLSX.utils.book_append_sheet(wb, ws, 'Part Dimensions');
+          const b64 = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' });
+          await deliverFile(`${safeName}_Dimensions_${dateStr}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', b64);
+        } else {
+          // Offline CSV fallback
+          const csv = rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+          const b64 = btoa(unescape(encodeURIComponent(csv)));
+          await deliverFile(`${safeName}_Dimensions_${dateStr}.csv`, 'text/csv', b64);
+        }
+      }
+    }
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+    loadSettings();
+    setRenderEngine(renderEngine);
+    renderDimensions();
+    checkOtaUpdates();
+  </script>
+</body>
+</html>
